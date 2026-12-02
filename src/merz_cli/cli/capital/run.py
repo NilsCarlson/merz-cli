@@ -1,0 +1,190 @@
+import argparse
+import os
+import sys
+from datetime import date
+
+import polars as pl
+
+from merz_cli.blob import get_latest_capital_blob, get_capital_blobs, get_container
+from merz_cli.engine.capital import calculate
+from merz_cli.excel import decrypt_excel_bytes
+from merz_cli.utils import parse_fiscal_year
+
+from .save_results import save_to_database, save_to_excel
+
+
+def user_select_blob(blobs: list) -> dict:
+    default_blob_id = len(blobs) - 1
+    valid_blob_ids = list(range(len(blobs)))
+
+    print()
+    print(f"Select a blob by id below (valid blob ids:{valid_blob_ids}, default: {default_blob_id})\n")
+    print(f"\t{"ID":<3} {"MODIFIED":25} {"FILE"}")
+    for i, b in enumerate(blobs):
+        print(f"\t{i}   {b.last_modified} \"{b.name}\"")
+        valid_blob_ids.append(i)
+
+    blob_id = input("\n\tBlob id: ")
+
+    blob = None
+    if blob_id == "":
+        blob = blobs[default_blob_id]
+        print(f"\tSelected blob (default={default_blob_id}): \"{blob.name}\"")
+    elif blob_id is None or not blob_id.isnumeric():
+        # quit the program if no blob is selected
+        print("\n\tInvalid blob id selected\n\nQuitting, select valid blob to run")
+        sys.exit()
+    else:
+        blob_id = int(blob_id)
+        blob = blobs[blob_id]
+        print(f"\tSelected blob: \"{blob.name}\"")
+
+    return blob
+
+
+def run_run(args: argparse.Namespace):
+    args.payout_month = date.strptime(args.payout_month, "%Y-%m-%d")
+    # todo: calculate data period from payout_month
+
+    assert args.conn_str is not None, (
+        "Azure Blob Storage connection string must be provided"
+    )
+    blob_container = get_container(args.conn_str)
+
+    if args.use_latest_blob:
+        blob = get_latest_capital_blob(blob_container)
+        print(f"\nUsing Latest BLOB: {blob.last_modified} \"{blob.name}\"\n")
+    else:
+        blobs = get_capital_blobs(blob_container)
+        blob = user_select_blob(blobs)
+
+    downloaded_blob = blob_container.download_blob(blob)
+
+    assert args.file_password is not None, "A password for the file must be provided"
+    decrypted_bytes = decrypt_excel_bytes(downloaded_blob.readall(), args.file_password)
+
+    cy = parse_fiscal_year(args.payout_month)
+    cy_sheet = f"DataFY{cy}"
+    py_sheet = f"DataFY{int(cy) - 1}"
+    roster_sheet = "Sales Roster"
+
+    file_sheets = pl.read_excel(
+        decrypted_bytes, sheet_name=[cy_sheet, py_sheet, roster_sheet]
+    )
+    css_to_ctm = pl.read_database_uri(
+        "SELECT * FROM CAPITAL_CSS_to_CTM;", args.db_uri.split("?")[0] + "?encrypt=true"
+    )
+    ctm_sales_goal = pl.read_database_uri(
+        "SELECT * FROM CAPITAL_CTM_Quarter_Achievement_Goal;", args.db_uri.split("?")[0] + "?encrypt=true"
+    )
+    rd_sales_goal = pl.read_database_uri(
+        "SELECT * FROM CAPITAL_RD_Quarter_Achievement_Goal;", args.db_uri.split("?")[0] + "?encrypt=true"
+    )
+
+    results = calculate(
+        file_sheets[roster_sheet],
+        file_sheets[cy_sheet],
+        file_sheets[py_sheet],
+        css_to_ctm,
+        args.payout_month,
+        ctm_sales_goal,
+        rd_sales_goal,
+        rd_multiplier=1.25,
+        css_multiplier=0.57,
+    )
+
+    print()
+    if args.show_results:
+        for name, df in results.items():
+            print(name)
+            print(df)
+            print()
+
+    if args.write_db:
+        save_to_database(results, args)
+    else:
+        print("NOT SAVED TO DATABASE")
+        print()
+
+    if args.write_excel or args.write_excel_local:
+        save_to_excel(results, args)
+    else:
+        print("NOT SAVED TO EXCEL FILE")
+
+    print()
+
+
+def build_run_parser(subparsers: argparse.ArgumentParser):
+    CONNSTR = os.getenv("MERZ_BLOB_SHARED_CONTAINER_CONNSTR")
+    FILE_PASSWORD = os.getenv("CAPITAL_EXCEL_FILE_PASSWORD")
+    DB_URI = os.getenv("MERZ18_URI")
+
+    run_parser = subparsers.add_parser("run")
+    run_parser.add_argument(
+        "-m",
+        "--payout-month",
+        required=True,
+        type=str,
+        help="Month to calculate payouts for, format: YYYY-MM-01",
+        dest="payout_month",
+    )
+    run_parser.add_argument(
+        "--show-results",
+        action="store_true",
+        help="Print the resulting tables",
+        dest="show_results",
+    )
+    run_parser.add_argument(
+        "--use-latest-blob",
+        action="store_true",
+        required=False,
+        help="Use the most recently uploaded capital file in blob storage",
+        dest="use_latest_blob",
+    )
+    run_parser.add_argument(
+        "--write-db",
+        action="store_true",
+        required=False,
+        help="Write results to database",
+        dest="write_db",
+    )
+    run_parser.add_argument(
+        "--write-excel",
+        action="store_true",
+        required=False,
+        help="Write results to excel file",
+        dest="write_excel",
+    )
+    run_parser.add_argument(
+        "--write-excel-local",
+        action="store_true",
+        required=False,
+        help="Write results to excel file in current directory instead of merz file database",
+        dest="write_excel_local",
+    )
+    run_parser.add_argument(
+        "--conn-str",
+        default=CONNSTR,
+        required=False,
+        type=str,
+        help="Azure blob container connection string",
+        dest="conn_str",
+    )
+    run_parser.add_argument(
+        "--file-password",
+        default=FILE_PASSWORD,
+        required=False,
+        type=str,
+        help="Password to unlock excel file",
+        dest="file_password",
+    )
+    run_parser.add_argument(
+        "--db-uri",
+        default=DB_URI,
+        required=False,
+        type=str,
+        help="URI of database to write results",
+        dest="db_uri",
+    )
+
+    return run_parser
