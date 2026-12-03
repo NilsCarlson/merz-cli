@@ -14,7 +14,7 @@ def ask_db_write(df: pl.DataFrame, table_name: str, db_uri: str):
     # ask the user to overwrite the existing table
     try:
         nr = df.write_database(
-            table_name=table_name, connection=args.db_uri, if_table_exists="fail"
+            table_name=table_name, connection=db_uri, if_table_exists="fail"
         )
     except ValueError:
         overwrite = input(f"\tTable '{table_name}' already exists\n\toverwrite it? (y/N): ")
@@ -26,7 +26,7 @@ def ask_db_write(df: pl.DataFrame, table_name: str, db_uri: str):
 
         # overwrite table
         nr = df.write_database(
-            table_name=table_name, connection=args.db_uri, if_table_exists="replace"
+            table_name=table_name, connection=db_uri, if_table_exists="replace"
         )
 
     print(f"\tWrote '{table_name}' to data base")
