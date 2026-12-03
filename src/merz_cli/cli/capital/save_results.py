@@ -21,8 +21,8 @@ def ask_db_write(df: pl.DataFrame, table_name: str, db_uri: str):
 
         # skip if user did not confirm overwrite
         if overwrite != "y":
-            print(f"\tAborted write of table '{table_name}'\n")
-            continue
+            print(f"\t!! Aborted write of table '{table_name}'\n")
+            return 
 
         # overwrite table
         nr = df.write_database(
