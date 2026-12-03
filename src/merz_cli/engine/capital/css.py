@@ -43,6 +43,8 @@ def calculate_css(
             pl.sum("UPG Revenue"),
             pl.sum("Catch-Up UX Revenue"),
             pl.sum("Catch-Up UPG Revenue"),
+            pl.sum("UX IC Revenue"),
+            pl.sum("UPG IC Revenue"),
             pl.sum("Catch-Up UX Revenue PriorYear"),
             pl.sum("Catch-Up UPG Revenue PriorYear"),
 
@@ -51,6 +53,8 @@ def calculate_css(
             pl.sum("UPG Initial Commission").alias("UPG Initial Commission Total"),
             pl.sum("UX CatchUp Commission").alias("UX CatchUp Commission Total"),
             pl.sum("UPG CatchUp Commission").alias("UPG CatchUp Commission Total"),
+            pl.sum("UX Commission").alias("UX Commission Total"),
+            pl.sum("UPG Commission").alias("UPG Commission Total"),
             pl.sum("UX CatchUp Commission PriorYear").alias("UX CatchUp Commission PriorYear Total"),
             pl.sum("UPG CatchUp Commission PriorYear").alias("UPG CatchUp Commission PriorYear Total"),
 
@@ -63,6 +67,16 @@ def calculate_css(
             pl.mean("UPG CatchUp Commission PriorYear").mul(css_multiplier).alias("UPG CatchUp Commission PriorYear"),
         )
         .with_columns(
+            # calculate UX Commisison
+            pl.col("UX Initial Commission")
+                .add(pl.col("UX CatchUp Commission"))
+                .add(pl.col("UX CatchUp Commission PriorYear"))
+                .alias("UX Commission"),
+            # calcualte UPG Commisison
+            pl.col("UPG Initial Commission")
+                .add(pl.col("UPG CatchUp Commission"))
+                .add(pl.col("UPG CatchUp Commission PriorYear"))
+                .alias("UPG Commission"),
             # add them all together for total commission
             pl.col("UX Initial Commission")
             .add(pl.col("UPG Initial Commission"))
@@ -70,7 +84,7 @@ def calculate_css(
             .add(pl.col("UPG CatchUp Commission"))
             .add(pl.col("UX CatchUp Commission PriorYear"))
             .add(pl.col("UPG CatchUp Commission PriorYear"))
-            .alias("Commission Total")
+            .alias("Commission Total"),
         )
     )
 
@@ -90,20 +104,19 @@ def calculate_css(
             suffix="_CSS",
         )
         # aggregate to the quarter level for quarter goal achievement
-        .group_by("TerritoryID_CSS", "TBMID_CSS", "FYQuarterNum")
+        .group_by("TerritoryID_CSS", "TBMID_CSS", "Fiscal Quarter")
         # sum sale count
         .agg(
-            pl.sum("Count"),
-            pl.sum("SaleCountGoal"),
+            pl.sum("Sale Count"),
+            pl.sum("Sale Count Goal"),
         )
         .with_columns(
             # they dont or do get the pay, above goal
             pl.lit(css_quarter_achievement_payout)
-            .mul(pl.col("Count") >= pl.col("SaleCountGoal"))
-            .alias("QuarterAchievementPayout")
+            .mul(pl.col("Sale Count") >= pl.col("Sale Count Goal"))
+            .alias("Quarter Achievement Payout")
         )
     )
-    # print(css_current_quarter_achievement)
 
     fy_semester = parse_fiscal_semester(payout_month)
     fy_quarter = parse_fiscal_quarter(payout_month)
@@ -111,37 +124,37 @@ def calculate_css(
         css_current_quarter_achievement
         .with_columns(
             # calculate semester number
-            pl.col("FYQuarterNum").sub(1).floordiv(2).add(1).alias("FYSemesterNum")
+            pl.col("Fiscal Quarter").sub(1).floordiv(2).add(1).alias("FYSemesterNum")
         )
         .filter(pl.col("FYSemesterNum").eq(fy_semester))
         .filter(pl.col("FYSemesterNum").eq(fy_semester))
         .group_by("TerritoryID_CSS", "TBMID_CSS", "FYSemesterNum")
         .agg(
-            pl.sum("SaleCountGoal").alias("Goal"),
-            pl.sum("Count"),
-            pl.col("Count")
-            .filter(pl.col("FYQuarterNum").eq(fy_quarter - 1))
+            pl.sum("Sale Count Goal"),
+            pl.sum("Sale Count"),
+            pl.col("Sale Count")
+            .filter(pl.col("Fiscal Quarter").eq(fy_quarter - 1))
             .sum()
             .alias("PrevQuarterCount"),
-            pl.col("SaleCountGoal")
-            .filter(pl.col("FYQuarterNum").eq(fy_quarter - 1))
+            pl.col("Sale Count Goal")
+            .filter(pl.col("Fiscal Quarter").eq(fy_quarter - 1))
             .sum()
             .alias("PrevQuarterGoal"),
             pl.lit(css_quarter_achievement_payout)
             .alias("PrevQuarterPayout"),
-            pl.col("Count")
-            .filter(pl.col("FYQuarterNum").eq(fy_quarter))
+            pl.col("Sale Count")
+            .filter(pl.col("Fiscal Quarter").eq(fy_quarter))
             .sum()
             .alias("QuarterCount"),
-            pl.col("SaleCountGoal")
-            .filter(pl.col("FYQuarterNum").eq(fy_quarter))
+            pl.col("Sale Count Goal")
+            .filter(pl.col("Fiscal Quarter").eq(fy_quarter))
             .sum()
             .alias("QuarterGoal"),
             pl.lit(css_quarter_achievement_payout)
             .alias("QuarterPayout"),
         )
         .with_columns(
-            pl.when(pl.col("Count") < pl.col("Goal"))
+            pl.when(pl.col("Sale Count") < pl.col("Sale Count Goal"))
             .then(0)
             .otherwise(
                 pl.col("PrevQuarterCount")
@@ -154,21 +167,50 @@ def calculate_css(
                 )
             )
             .alias("QuarterAchievementCatchUp"),
-            pl.lit(fy_quarter).alias("FYQuarterNum"),
+            pl.lit(fy_quarter).alias("Fiscal Quarter"),
         )
     )
-    # print(css_quarter_achievement_catchup)
 
     css_quarter_achievement = (
         css_current_quarter_achievement
         .join(
-            other=css_quarter_achievement_catchup.select("TerritoryID_CSS", "FYQuarterNum", "QuarterAchievementCatchUp"),
-            left_on=["TerritoryID_CSS", "FYQuarterNum"],
-            right_on=["TerritoryID_CSS", "FYQuarterNum"],
+            other=css_quarter_achievement_catchup.select("TerritoryID_CSS", "Fiscal Quarter", "QuarterAchievementCatchUp"),
+            left_on=["TerritoryID_CSS", "Fiscal Quarter"],
+            right_on=["TerritoryID_CSS", "Fiscal Quarter"],
             how="left",
         )
         .with_columns(pl.col("QuarterAchievementCatchUp").fill_null(0))
     )
-    # print(css_quarter_achievement)
+
+    # get css information
+    css_reps = (
+        css_to_ctm
+        .select("TerritoryID", "TerritoryName", "TBM", pl.col("TBMID").cast(int))
+        .unique()
+        .rename({
+            "TerritoryID": "TerritoryID_CSS",
+            "TerritoryName": "TerritoryName_CSS",
+            "TBM": "TBM_CSS",
+            "TBMID": "TBMID_CSS",
+        })
+    )
+
+    # join roster to get CSS names and IDs
+    css_commission = css_reps.join(
+        other=css_commission,
+        left_on="TerritoryID_CSS",
+        right_on="TerritoryID_CSS",
+        how="inner",
+    )
+
+    # join roster to get CSS names and IDs
+    css_quarter_achievement = css_reps.join(
+        other=css_quarter_achievement.rename({
+            "QuarterAchievementCatchUp": "Quarter Achievement CatchUp",
+        }).drop("TBMID_CSS"),
+        left_on="TerritoryID_CSS",
+        right_on="TerritoryID_CSS",
+        how="inner",
+    )
 
     return css_commission, css_quarter_achievement

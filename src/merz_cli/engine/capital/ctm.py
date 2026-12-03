@@ -239,4 +239,56 @@ def calculate_ctm(
         .with_columns(pl.col("QuarterAchievementCatchUp").fill_null(0))
     )
 
+    # select and order columns
+    ctm_commission = ctm_commission.select(
+        "RegionID",
+        "RegionName",
+        "TerritoryID",
+        "TerritoryName",
+        "TBM",
+        "TBMID",
+        "Year-Mo",
+        "Merz Revenue",
+        "UX Initial Revenue",
+        "UX Initial Commission",
+        "UPG Revenue",
+        "UPG Initial Commission",
+        "Catch-Up UX Revenue",
+        "UX CatchUp Commission",
+        "Catch-Up UPG Revenue",
+        "UPG CatchUp Commission",
+        "Count",
+        pl.col("UX Initial Revenue")
+            .add(pl.col("Catch-Up UX Revenue"))
+            .add(pl.col("Catch-Up UX Revenue PriorYear"))
+            .alias("UX IC Revenue"),
+        pl.col("UPG Revenue")
+            .add(pl.col("Catch-Up UPG Revenue"))
+            .add(pl.col("Catch-Up UPG Revenue PriorYear"))
+            .alias("UPG IC Revenue"),
+        pl.col("UX Initial Commission").add(pl.col("UX CatchUp Commission")).alias("UX Commission"),
+        pl.col("UPG Initial Commission").add(pl.col("UPG CatchUp Commission")).alias("UPG Commission"),
+        "Catch-Up UX Revenue PriorYear",
+        "UX CatchUp Commission PriorYear",
+        "Catch-Up UPG Revenue PriorYear",
+        "UPG CatchUp Commission PriorYear",
+        "Total Commission",
+    )
+
+    # select and order columns
+    ctm_quarter_achievement = ctm_quarter_achievement.select(
+        "RegionID",
+        "RegionName",
+        "TerritoryID",
+        "TerritoryName",
+        "TBM",
+        "TBMID",
+        pl.col("FYQuarterNum").alias("Fiscal Quarter"),
+        pl.col("Count").alias("Sale Count"),
+        pl.col("SaleCountGoal").alias("Sale Count Goal"),
+        pl.col("Payout").alias("Target Payout"),
+        pl.col("QuarterAchievementPayout").alias("Quarter Achievement Payout"),
+        pl.col("QuarterAchievementCatchUp").alias("Quarter Achievement CatchUp"),
+    )
+
     return ctm_commission, ctm_quarter_achievement
