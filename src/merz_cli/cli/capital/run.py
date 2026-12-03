@@ -14,25 +14,39 @@ from .save_results import save_to_database, save_to_excel
 
 
 def user_select_blob(blobs: list) -> dict:
+    # sort by modified time
+    blobs.sort(key=lambda b: b.last_modified)
+
+    # get defulat blob id
     default_blob_id = len(blobs) - 1
+    # create a list of valid blob ids
     valid_blob_ids = list(range(len(blobs)))
 
+    # print blobs titles and info
     print()
     print(f"Select a blob by id below (valid blob ids:{valid_blob_ids}, default: {default_blob_id})\n")
-    print(f"\t{"ID":<3} {"MODIFIED":25} {"FILE"}")
+    print(f"\t{"ID":<3} {"DATE ↓":18} {"FILE"}")
+
+    # print each blob, id, and date
     for i, b in enumerate(blobs):
-        print(f"\t{i}   {b.last_modified} \"{b.name}\"")
+        print(f"\t{i}   {b.last_modified.strftime("%Y-%m-%d %H:%M")}   \"{b.name}\"")
         valid_blob_ids.append(i)
 
-    blob_id = input(f"\n\tBlob id (leave blank for default [{default_blob_id}]): ")
+    # ask user to select blob id
+    blob_id = input(f"\n\tBlob id ('d' for default '{default_blob_id}', non number to cancel 'n'): ")
 
     blob = None
-    if blob_id == "":
+    if blob_id == "d":
+        # use default blob if left blank
         blob = blobs[default_blob_id]
         print(f"\tSelected blob (default={default_blob_id}): \"{blob.name}\"")
     elif blob_id is None or not blob_id.isnumeric():
         # quit the program if no blob is selected
-        print("\n\tInvalid blob id selected\n\nQuitting, select valid blob to run")
+        print("\n\tInvalid blob id selected\n\tQuitting, select valid blob to run")
+        sys.exit()
+    elif int(blob_id) >= len(blobs):
+        # quit the program if selected blob is out of the list
+        print(f"\n\tSelected blob '{blob_id}', must be in range 0-{len(blobs)}\n\tQuitting, select valid blob to run")
         sys.exit()
     else:
         blob_id = int(blob_id)

@@ -64,9 +64,9 @@ def save_to_excel(
         print(f"\n\tFile Path: \"{excel_file_path}\"")
         confirm = input("\tThe file path exist do you want to overwrite? (y/N):")
 
-    if confirm.lower() != "y":
-        print("\n\tNot saving to excel.\n")
-        return 
+        if confirm.lower() != "y":
+            print("\n\tNot saving to excel.\n")
+            return 
 
     excel_wb = Workbook(excel_file_path)
     print(f"\n\tWRITING EXCEL FILE: \"{excel_wb.filename}\"\n") 
