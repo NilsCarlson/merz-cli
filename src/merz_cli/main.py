@@ -38,6 +38,7 @@ def main():
 
     print("""
 # ITM PDM 
+TODO: ask for confirmation
 TODO: calc command handle missing files in cache
 TODO: cache command default check if today is in cache, latest cached dates
 TODO: cache sales, roster, adjustments dates
