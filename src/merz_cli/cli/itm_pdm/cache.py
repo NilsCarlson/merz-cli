@@ -20,7 +20,7 @@ def update_and_print(dfs, verbose):
     start="Refreshing data from SFTP...",
 )
 def animate_refresh_sftp(args):
-    dfs = load_sftp_date(args.refresh_date, args.sftp_client, args.config)
+    dfs = load_sftp_date(args.refresh_date, args.ctx.sftp(), args.ctx.config)
     update_and_print(dfs, args.verbose)
     return dfs
 
@@ -31,7 +31,7 @@ def animate_refresh_sftp(args):
     start="Refreshing data from DB...",
 )
 def animate_refresh_source(args):
-    dfs = load_source_data(args.config, args.db.get("read_uri"))
+    dfs = load_source_data(args.ctx.config, args.ctx.db_read_uri())
     update_and_print(dfs, args.verbose)
     return dfs
 

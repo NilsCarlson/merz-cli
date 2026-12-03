@@ -1,15 +1,13 @@
 import argparse
 
-import pyodbc
-
-from merz_cli.config import CONFIG_FILE_PATH, Config
-from merz_cli.sftp import SftpClient
+from merz_cli.config import CONFIG_FILE_PATH
+from merz_cli.context import AppContext
 
 from .capital import build_cap_parser
 from .itm_pdm import build_itm_pdm_parser
 
 
-def run_cli(config: Config, sftp_client: SftpClient, db: dict[str, str | pyodbc.Connection]) -> None:
+def run_cli(ctx: AppContext) -> None:
     parser = argparse.ArgumentParser(
         prog="merz",
         description=(
@@ -20,20 +18,24 @@ def run_cli(config: Config, sftp_client: SftpClient, db: dict[str, str | pyodbc.
     parser.add_argument(
         "--debug",
         action="store_true",
-        help="Run the program starting with a break point in the first line of main()",
+        help="Run the program starting with a break point before executing the command",
     )
+    parser.set_defaults(ctx=ctx)
 
     # create subparsers
     subparsers = parser.add_subparsers(dest="sales_force", required=False)
 
     # add itm-pdm parser
-    build_itm_pdm_parser(subparsers, config, sftp_client, db)
+    build_itm_pdm_parser(subparsers)
 
     # add cap parser
     build_cap_parser(subparsers)
 
     # if not print help
     args = parser.parse_args()
+    if args.debug:
+        breakpoint()
+
     if args.sales_force is not None and hasattr(args, "func"):
         args.func(args)
     else:

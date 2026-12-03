@@ -15,7 +15,7 @@ def build_sources(args: argparse.Namespace) -> dict:
     db_tables = {}
 
     # add SFTP files to sources
-    for f in args.config.files:
+    for f in args.ctx.config.files:
         data_date = getattr(args, f.data_date_type, None)
         assert data_date is not None, (
             f"NULL DATE: the date for {f.table_name} does not exist"
@@ -25,7 +25,7 @@ def build_sources(args: argparse.Namespace) -> dict:
         db_tables[f.table_name] = cache_file_path(fname)
 
     # add defined data sources to sources
-    for source in args.config.source_data:
+    for source in args.ctx.config.source_data:
         fp = cache_file_path(source.table_name)
         db_tables[source.table_name] = fp
 
@@ -40,27 +40,27 @@ def build_sources(args: argparse.Namespace) -> dict:
 def ensure_cache_sources(sources: dict, args: argparse.Namespace) -> None:
     # fetch files that dont exist in cache
     # anc cache them
-    for f in args.config.files:
+    for f in args.ctx.config.files:
         fp = sources[f.table_name]
         if fp.exists():
             continue
 
         print(f"\n\tFile not cached ::: {fp.stem} ::: Caching...")
         data_date = date.strptime(fp.stem.split("_")[-1], "%Y%m%d")
-        fn, df = load_sftp_file(f, data_date, args.sftp_client, args.config.sftp)
+        fn, df = load_sftp_file(f, data_date, args.ctx.sftp(), args.ctx.config.sftp)
         update_cache(fn, df)
         print(f"\tCached file ::: {fp.stem}")
 
     # fetch files that dont exist in cache
     # anc cache them
-    for s in args.config.source_data:
+    for s in args.ctx.config.source_data:
         fp = sources[s.table_name]
         if fp.exists():
             continue
 
         print(f"File not cached... {fp.stem}\n...\nCaching...")
         data_date = date.strptime(fp.stem.split("_")[-1], "%Y%m%d")
-        fn, df = load_sftp_file(f, data_date, args.sftp_client, args.sftp)
+        fn, df = load_sftp_file(f, data_date, args.ctx.sftp(), args.ctx.config.sftp)
         update_cache(fn, df)
         print(f"Cached file {fp.stem}")
 

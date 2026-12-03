@@ -10,7 +10,7 @@
 ## Critical Runtime Gotchas
 
 - **Config file location**: `src/merz_cli/config.py` reads `~/.config/itm-pdm-pay/config.toml`, **not** the repo's `./config.toml`. Keep them in sync when changing config schema or defaults.
-- **Eager startup connections**: `src/merz_cli/main.py` connects to SFTP (`MERZ_SFTP_USER`, `MERZ_SFTP_PASSWORD`) and SQL Server (`MERZ18_CONNSTR` via `pyodbc`) *before* `argparse` runs. Even `merz --help` or `merz cap ...` will fail without valid SFTP/DB credentials and connectivity.
+- **Lazy runtime connections**: `src/merz_cli/context.py` (`AppContext`) lazily loads `config.toml` and opens SFTP / `pyodbc` connections only when a subcommand accesses them, closing any opened resources on exit.
 - **Interactive prompts**: `cap run` (without `--use-latest-blob`, or when overwriting DB tables/Excel files) and `itm-pdm run exec-sp` prompt on `stdin`.
 - **Hardcoded local paths**:
   - ITM/PDM parquet cache: `~/merz/db/cache/` (`src/merz_cli/cache.py`).

@@ -32,8 +32,8 @@ def execute_pipeline(
     # db.table("ValidSalesAdjusted").show()
 
     # process roster for current dates and config
-    h = args.config.hierarchy
-    sfs = [x.value for x in args.config.sales_forces]
+    h = args.ctx.config.hierarchy
+    sfs = [x.value for x in args.ctx.config.sales_forces]
     rosters = processed_roster(
         db=db, 
         roster_date=args.roster_date, 

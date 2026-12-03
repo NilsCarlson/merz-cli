@@ -22,7 +22,7 @@ def animate_load_sftp_to_db(
     if args.verbose:
         print("Loading from SFTP :::", file.pattern.format(date=dt.strftime("%Y%m%d")))
 
-    file_path, df = load_sftp_file(file, dt, args.sftp_client, args.config.sftp)
+    file_path, df = load_sftp_file(file, dt, args.ctx.sftp(), args.ctx.config.sftp)
 
     df = df.with_columns(pl.lit(dt.strftime("%Y%m%d")).alias("DataDate"))
     if len(file.columns) > 0:
@@ -34,7 +34,7 @@ def animate_load_sftp_to_db(
         print("Writing to DB :::", file.table_name, df.shape)
 
     df.write_database(
-        file.table_name, args.db.get("write_uri"), if_table_exists="append"
+        file.table_name, args.ctx.db_write_uri(), if_table_exists="append"
     )
 
     return file_path, df
@@ -73,7 +73,7 @@ def exec_payout_sp(args: argparse.Namespace):
 
     print(f"\n{exec_sp_stmt}")
 
-    conn = args.db.get("conn", None)
+    conn = args.ctx.db_conn()
     assert conn is not None, (
         f"Database connection is NULL: `{conn}`, must be valid connection"
     )
@@ -87,14 +87,14 @@ def exec_payout_sp(args: argparse.Namespace):
 
 def run_run(args: argparse.Namespace) -> None:
     if args.part == "full" or args.part == "sftp-to-db":
-        for f in args.config.files:
+        for f in args.ctx.config.files:
             data_date = getattr(args, f.data_date_type, None)
             assert data_date is not None, (
                 f"NULL DATE: the date for {f.table_name} does not exist"
             )
 
             date_in_table = check_table_for_date(
-                f.table_name, data_date, args.db.get("read_uri", "")
+                f.table_name, data_date, args.ctx.db_read_uri()
             )
             if not date_in_table:
                 print("Date not in Table :::", data_date, f.table_name)

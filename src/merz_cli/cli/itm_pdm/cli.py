@@ -1,10 +1,5 @@
 import argparse
 
-import pyodbc
-
-from merz_cli.config import Config
-from merz_cli.sftp import SftpClient
-
 from .cache import build_cache_parser, run_cache
 from .calc import build_calc_parser, run_calc
 from .run import build_run_parser, run_run
@@ -12,18 +7,13 @@ from .run import build_run_parser, run_run
 
 def build_itm_pdm_parser(
     parser: argparse._SubParsersAction,
-    config: Config,
-    sftp_client: SftpClient,
-    db: dict[str, str | pyodbc.Connection],
-) -> None:
+) -> argparse.ArgumentParser:
     # create itm-pdm parser
     itm_pdm_parser = parser.add_parser(
         name="itm-pdm",
         description="Manage itm and pdm data, payouts and reports",
         help="Manage itm and pdm data, payouts and reports",
     )
-    # add itm-pdm global defaults
-    itm_pdm_parser.set_defaults(sftp_client=sftp_client, config=config, db=db)
 
     # add subparsers for subcommands
     subparsers = itm_pdm_parser.add_subparsers(dest="command", required=False)
