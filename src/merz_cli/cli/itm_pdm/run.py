@@ -78,6 +78,11 @@ def exec_payout_sp(args: argparse.Namespace):
         f"Database connection is NULL: `{conn}`, must be valid connection"
     )
 
+    confirm = input("\nConfirm execute stored procedure (y/n): ")
+    if confirm.lower() != "y":
+        print("\t\n!! Cancelled stored procedure execution\n")
+        return 
+
     cursor = conn.cursor()
     cursor.execute(exec_sp_stmt)
 
