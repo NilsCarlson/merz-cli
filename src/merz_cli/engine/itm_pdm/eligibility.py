@@ -3,6 +3,7 @@ from datetime import date
 import duckdb
 import polars as pl
 
+from .db import table_exists
 from .utils import fiscal_year_start, semester_end_date, semester_start_date
 
 
@@ -13,11 +14,10 @@ def calculate_eligibility(
     territory_hierarchy: int,
 ) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
     # check if ValidReportRoster table exists
-    table_exists_results = db.sql("SELECT 1 FROM information_schema.tables WHERE table_name = 'ValidReportRoster';").fetchall()
-    if len(table_exists_results) == 0:
-        print("MISSING TABLE: `ValidReportRoster` not in calc database")
+    if table_exists(db, "ValidReportRoster"):
+        print("MISSING TABLE: 'ValidReportRoster' not in calc database")
         print("No eligibility calculated, need a roster to calculate eligibility")
-        return (pl.DataFrame(), pl.DataFrame(), pl.DataFrame)
+        return (pl.DataFrame(), pl.DataFrame(), pl.DataFrame())
 
     semester_start = semester_start_date(roster_date)
     semester_end = semester_end_date(roster_date)
@@ -122,9 +122,7 @@ def calculate_eligibility(
     transfers = (
         db.table("Transfers").pl()
         .filter(pl.col("Transfer Date") > semester_start)
-    )
-    semester_transfers = (
-        transfers.with_columns(
+        .with_columns(
             # calculate number of days active in each territory
             pl.when(pl.col("Transfer Date") > roster_date)
             .then(0)
@@ -141,7 +139,7 @@ def calculate_eligibility(
         )
     )
     # db.table("Transfers").show()
-    db.execute("CREATE OR REPLACE TABLE ValidTransfer AS SELECT * FROM semester_transfers;")
+    db.execute("CREATE OR REPLACE TABLE ValidTransfer AS SELECT * FROM transfers;")
     # print(transfers)
 
-    return new_hire_semester, fy_loas, semester_transfers
+    return new_hire_semester, fy_loas, transfers

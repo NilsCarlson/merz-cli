@@ -1,13 +1,14 @@
 import argparse
 from datetime import date
 
-from merz_cli.cache import CACHE_DIR
+from console_animation import animate
+
+from merz_cli.cache import cache_file_path, update_cache
 from merz_cli.engine.itm_pdm import db_add_sources, get_db
-from merz_cli.engine.itm_pdm.eligibility import calculate_eligibility
-from merz_cli.engine.itm_pdm.goals import adjusted_goals
-from merz_cli.engine.itm_pdm.roster import processed_roster
-from merz_cli.engine.itm_pdm.sales import adjusted_sales
+from merz_cli.engine.itm_pdm.pipeline import execute_pipeline
 from merz_cli.engine.itm_pdm.utils import parse_data_period
+
+from .load import load_sftp_file
 
 
 def build_sources(args: argparse.Namespace) -> dict:
@@ -21,84 +22,65 @@ def build_sources(args: argparse.Namespace) -> dict:
         )
 
         fname = f.pattern.format(date=data_date.strftime("%Y%m%d"))
-        db_tables[f.table_name] = CACHE_DIR.joinpath(fname).with_suffix(".parquet")
+        db_tables[f.table_name] = cache_file_path(fname)
 
     # add defined data sources to sources
     for source in args.config.source_data:
-        fp = CACHE_DIR.joinpath(source.table_name).with_suffix(".parquet")
+        fp = cache_file_path(source.table_name)
         db_tables[source.table_name] = fp
 
     return db_tables
 
 
+@animate(
+    spinner="⠋⠙⠚⠞⠖⠦⠴⠲⠳⠓",
+    interval=0.1,
+    start="Ensuring cache...",
+)
+def ensure_cache_sources(sources: dict, args: argparse.Namespace) -> None:
+    # fetch files that dont exist in cache
+    # anc cache them
+    for f in args.config.files:
+        fp = sources[f.table_name]
+        if fp.exists():
+            continue
+
+        print(f"\n\tFile not cached ::: {fp.stem} ::: Caching...")
+        data_date = date.strptime(fp.stem.split("_")[-1], "%Y%m%d")
+        fn, df = load_sftp_file(f, data_date, args.sftp_client, args.config.sftp)
+        update_cache(fn, df)
+        print(f"\tCached file ::: {fp.stem}")
+
+    # fetch files that dont exist in cache
+    # anc cache them
+    for s in args.config.source_data:
+        fp = sources[s.table_name]
+        if fp.exists():
+            continue
+
+        print(f"File not cached... {fp.stem}\n...\nCaching...")
+        data_date = date.strptime(fp.stem.split("_")[-1], "%Y%m%d")
+        fn, df = load_sftp_file(f, data_date, args.sftp_client, args.sftp)
+        update_cache(fn, df)
+        print(f"Cached file {fp.stem}")
+
+
 def run_calc(args: argparse.Namespace) -> None:
+    # build table names and paths to files in cache
     db_source_tables = build_sources(args)
+
+    # make sure tables exist locally
+    ensure_cache_sources(db_source_tables, args)
+
+    # load_cached files to db
     db = db_add_sources(get_db(), db_source_tables)
 
+    # get data period
     data_period = parse_data_period(args.roster_date)
 
-    # apply goal adjustments for current dates 
-    goals = adjusted_goals(db, args.roster_date, data_period)
-    goals_adjusted_month_brand, goals_adjusted = goals
-    # db.table("ValidGoalsAdjustedMonthBrand").show()
-    # db.table("ValidGoalsAdjusted").show()
+    # execute the ic calculation pipeline
+    execute_pipeline(db, args, data_period)
 
-    # apply sales adjustments for current dates
-    sales = adjusted_sales(
-        db=db,
-        sales_date=args.sales_date,
-        adjustments_date=args.adjustments_date,
-        sales_through=args.roster_date,
-        data_period=data_period,
-    )
-    sales_adjusted_hybrid_sep, sales_adjusted = sales
-    # db.table("ValidSalesAdjustedHybridsSeparate").show()
-    # db.table("ValidSalesAdjusted").show()
-
-    # process roster for current dates and config
-    h = args.config.hierarchy
-    sfs = [x.value for x in args.config.sales_forces]
-    rosters = processed_roster(
-        db=db, 
-        roster_date=args.roster_date, 
-        territory_hierarchy=h.territory,
-        region_hierarchy=h.region,
-        area_hierarchy=h.area,
-        nation_hierarchy=h.nation,
-        sales_forces=sfs,
-    )
-    territories, regions, areas, nation, roster = rosters
-    # db.table("ValidReportRoster").show()
-    # db.table("ValidTerritories").show()
-    # db.table("ValidRegions").show()
-    # db.table("ValidAreas").show()
-    # db.table("ValidNation").show()
-
-    new_hires, loas, transfers = calculate_eligibility(
-        db=db,
-        roster_date=args.roster_date,
-        data_period=data_period,
-        territory_hierarchy=h.territory,
-    )
-    db.table("ValidNewHire").show()
-    db.table("ValidLoa").show()
-    db.table("ValidTransfer").show()
-
-    # TODO:
-    # EXEC ProcessValidDrawPayout
-    # EXEC ProcessValidCurvePayout
-    # EXEC ProcessValidEligibilityCurvePayout
-    # EXEC ProcessValidEligibilityDrawPayout
-    # EXEC ProcessValidCatchUpClause
-    # EXEC ProcessValidXeominKicker
-    # EXEC ProcessValidConsistency 
-    # EXEC ProcessValidPresidentsClub 
-    # EXEC ProcessValidInlinePromotion
-    # EXEC ProcessValidAnnualKicker 
-    # EXEC ProcessValidSemester2Kicker
-    # EXEC StatementValidPayoutFormat
-    # PRINT 'ValidSp - TODO: presidents club format';
-    # PRINT 'ValidSp - TODO: inline promotion format';
 
 def build_calc_parser(
     subparsers: argparse._SubParsersAction,

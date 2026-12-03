@@ -6,23 +6,23 @@ import polars as pl
 CACHE_DIR = Path("~/merz/db/cache").expanduser()
 
 
-def list_cache():
+def list_cache() -> Generator[Path]:
     return CACHE_DIR.iterdir()
 
 
-def parquet_filename(filename):
+def cache_file_path(filename) -> Path:
     return CACHE_DIR.joinpath(filename).with_suffix(".parquet")
 
 
 def check_cache(filename) -> pl.DataFrame | None:
-    fp = parquet_filename(filename)
+    fp = cache_file_path(filename)
     if fp.exists():
         return pl.read_parquet(fp)
     return None
 
 
-def update_cache(filename, df) -> bool:
-    return df.write_parquet(parquet_filename(filename))
+def update_cache(filename: str, df: pl.DataFrame) -> bool:
+    return df.write_parquet(cache_file_path(filename))
 
 
 def get_latest_dates() -> tuple[date, date]:

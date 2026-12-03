@@ -38,9 +38,21 @@ def adjusted_sales(
         )
     )
 
+    # TODO: add "Brand To Use" to sales column names list
+    # TODO: in adjust_sales apply brand name logic
+    #
+    #       pl.when(pl.col("BrandName") == "Belotero")
+    #           .then(pl.col("BrandName"))
+    #           .otherwise(pl.col("Brand To Use"))
+    #           .alias("BrandName")
+    #
+
+    breakpoint()
     sales = (
         db.table("HistoricalProductSales").pl()
-        .with_columns(pl.col("Credit_Date").str.to_date("%Y-%m-%d"))
+        .with_columns(
+            pl.col("Credit_Date").str.to_date("%Y-%m-%d"),
+        )
         .filter(
             (pl.col("DataDate") == sales_date)
             & (pl.col("Credit_Date") <= sales_through)

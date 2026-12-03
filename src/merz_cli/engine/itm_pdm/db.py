@@ -24,3 +24,11 @@ def db_add_sources(db: duckdb.DuckDBPyConnection, table_sources: dict[str, Path]
         )
         db.execute(stmt)
     return db
+
+
+def table_exists(db: duckdb.DuckDBPyConnection, table_name: str) -> bool:
+    table_exists_results = db.sql(f"""
+        SELECT 1 FROM information_schema.tables 
+        WHERE table_name = '{table_name}';
+    """).fetchall()
+    return len(table_exists_results) == 0
