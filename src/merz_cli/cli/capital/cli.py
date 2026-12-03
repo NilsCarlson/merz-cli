@@ -13,9 +13,13 @@ def build_cap_parser(parser: argparse._SubParsersAction):
 
     subparsers = capital_parser.add_subparsers(dest="command", required=False)
 
+    # list available blobs
     blobs_parser = build_blobs_parser(subparsers)
     blobs_parser.set_defaults(func=run_blobs)
 
+    # run the calculation pipeline
+    # specify a payout month and blob file
+    # ask the user for which blob file to use
     run_parser = build_run_parser(subparsers)
     run_parser.set_defaults(func=run_run)
 

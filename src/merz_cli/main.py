@@ -54,6 +54,7 @@ TODO: monthly attainment summary
 TODO: momentum usage
 
 # CAPITAL
+TODO: ad/nd semester end payout
 TODO: add to the config file, rd_multi, css_multi
 TODO: cache blob files
 """)

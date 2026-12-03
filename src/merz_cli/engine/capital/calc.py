@@ -7,7 +7,7 @@ from .ctm import calculate_ctm
 from .rd import calculate_rd
 
 
-def calculate(
+def calculate_payouts(
     roster: pl.DataFrame,
     current_data: pl.DataFrame,
     previous_data: pl.DataFrame,

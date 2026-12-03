@@ -6,7 +6,7 @@ from datetime import date
 import polars as pl
 
 from merz_cli.blob import get_capital_blobs, get_container, get_latest_capital_blob
-from merz_cli.engine.capital import calculate
+from merz_cli.engine.capital import calculate_payouts
 from merz_cli.excel import decrypt_excel_bytes
 from merz_cli.utils import parse_fiscal_year
 
@@ -14,7 +14,7 @@ from .save_results import save_to_database, save_to_excel
 
 
 def user_select_blob(blobs: list) -> dict:
-    # sort by modified time
+    # sort by modified time, ascending order
     blobs.sort(key=lambda b: b.last_modified)
 
     # get defulat blob id
@@ -33,7 +33,7 @@ def user_select_blob(blobs: list) -> dict:
         valid_blob_ids.append(i)
 
     # ask user to select blob id
-    blob_id = input(f"\n\tBlob id ('d' for default '{default_blob_id}', non number to cancel 'n'): ")
+    blob_id = input(f"\n\tBlob id ('d' for default id={default_blob_id}, non number to cancel 'n'): ")
 
     blob = None
     if blob_id == "d":
@@ -49,6 +49,7 @@ def user_select_blob(blobs: list) -> dict:
         print(f"\n\tSelected blob '{blob_id}', must be in range 0-{len(blobs)}\n\tQuitting, select valid blob to run")
         sys.exit()
     else:
+        # use input blob id
         blob_id = int(blob_id)
         blob = blobs[blob_id]
         print(f"\tSelected blob: \"{blob.name}\"")
@@ -57,14 +58,13 @@ def user_select_blob(blobs: list) -> dict:
 
 
 def run_run(args: argparse.Namespace):
-    args.payout_month = date.strptime(args.payout_month, "%Y-%m-%d")
-    # todo: calculate data period from payout_month
-
+    # make sure blob connection string exists
     assert args.conn_str is not None, (
         "Azure Blob Storage connection string must be provided"
     )
     blob_container = get_container(args.conn_str)
 
+    # use the latest blob if arg specified or ask the user to pick a blob
     if args.use_latest_blob:
         blob = get_latest_capital_blob(blob_container)
         print(f"\nUsing Latest BLOB: {blob.last_modified} \"{blob.name}\"\n")
@@ -72,19 +72,24 @@ def run_run(args: argparse.Namespace):
         blobs = get_capital_blobs(blob_container)
         blob = user_select_blob(blobs)
 
+    # download selected blob
     downloaded_blob = blob_container.download_blob(blob)
 
+    # make sure file password exists
     assert args.file_password is not None, "A password for the file must be provided"
     decrypted_bytes = decrypt_excel_bytes(downloaded_blob.readall(), args.file_password)
 
+    # build sheet names for currnet year sales, previous year sales, and roster
     cy = parse_fiscal_year(args.payout_month)
     cy_sheet = f"DataFY{cy}"
     py_sheet = f"DataFY{int(cy) - 1}"
     roster_sheet = "Sales Roster"
 
+    # get excel file in to dataframes
     file_sheets = pl.read_excel(
         decrypted_bytes, sheet_name=[cy_sheet, py_sheet, roster_sheet]
     )
+    # css to ctm mapping
     css_to_ctm = pl.read_database_uri(
         "SELECT * FROM CAPITAL_CSS_to_CTM;", args.db_uri.split("?")[0] + "?encrypt=true"
     )
@@ -95,7 +100,8 @@ def run_run(args: argparse.Namespace):
         "SELECT * FROM CAPITAL_RD_Quarter_Achievement_Goal;", args.db_uri.split("?")[0] + "?encrypt=true"
     )
 
-    results = calculate(
+    # the payout pipeline calculations
+    results = calculate_payouts(
         file_sheets[roster_sheet],
         file_sheets[cy_sheet],
         file_sheets[py_sheet],
@@ -108,19 +114,23 @@ def run_run(args: argparse.Namespace):
     )
 
     print()
+    # print results if the arg is specified
     if args.show_results:
         for name, df in results.items():
             print(name)
             print(df)
             print()
 
+    # write results to database if arg is specified
     if args.write_db:
         save_to_database(results, args)
     else:
         print("NOT SAVED TO DATABASE")
         print()
 
-    if args.write_excel or args.write_excel_local:
+    # write to excel file if an arg is specified
+    # wrtie excel to file system db or current directory
+    if args.write_excel or args.write_excel_local or args.write_only_payout_month:
         save_to_excel(results, args)
     else:
         print("NOT SAVED TO EXCEL FILE")
@@ -142,8 +152,8 @@ def build_run_parser(subparsers: argparse._SubParsersAction):
         "-m",
         "--payout-month",
         required=True,
-        type=str,
-        help="Month to calculate payouts for, format: YYYY-MM-01",
+        type=lambda m: date.strptime(f"{m}-01", "%Y-%m-%d"),
+        help="Month to calculate payouts for, format: YYYY-MM",
         dest="payout_month",
     )
     run_parser.add_argument(
@@ -172,6 +182,13 @@ def build_run_parser(subparsers: argparse._SubParsersAction):
         required=False,
         help="Write results to excel file",
         dest="write_excel",
+    )
+    run_parser.add_argument(
+        "--write-only-payout-month",
+        action="store_true",
+        required=False,
+        help="Write only the payout month results to excel file",
+        dest="write_only_payout_month",
     )
     run_parser.add_argument(
         "--write-excel-local",

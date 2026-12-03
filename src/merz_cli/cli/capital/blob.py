@@ -6,9 +6,12 @@ from merz_cli.blob import get_capital_blobs, get_container
 
 def run_blobs(args: argparse.Namespace):
     assert args.conn_str is not None, "Azure Blob Storage connection string must be provided"
+
+    # get azure blob container and capital blobs
     container = get_container(args.conn_str)
     blobs = get_capital_blobs(container)
 
+    # print the list of available blob files
     msg = "  Capital Excel Files in Azure Blob Storage"
     print(f"\n{msg}\n{"-" * len(msg)}\n")
     print(f"\t{"MODIFIED":25} {"FILE"}")
