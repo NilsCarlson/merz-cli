@@ -1,0 +1,120 @@
+# SFTP Configuration
+[sftp]
+host = "us2.hostedftp.com"
+port = 22
+base_path = "MarketingAdvantage"
+csv_encoding = "MacRoman"
+csv_or_excel_cutoff = "2026-01-15"  # Date cutoff for CSV vs XLSX format
+infer_schema_length = 10000
+truncate_ragged_lines = true
+
+# Merz Organization config
+[hierarchy]
+territory = 6
+region = 5
+area = 4
+nation = 3
+
+[[sales_forces]]
+name = "PDM"
+official_name = "Portfolio Development Manager"
+value = "PDS"
+[[sales_forces]]
+name = "ITM"
+official_name = "Injectables Territory Manager"
+value = "Injectables"
+
+# File Configuration
+[[files]]
+name = "roster"
+pattern = "SalesRoster_{date}"
+table_name = "SalesRoster"
+data_date_type = "roster_date"
+
+[[files]]
+name = "sales"
+pattern = "HistoricalProductSales_{date}"
+table_name = "HistoricalProductSales"
+data_date_type = "sales_date"
+# Columns to select for HistoricalProductSales
+columns = [
+    "UniqueKey",
+    "TerritoryID",
+    "RepType",
+    "MaterialID",
+    "Credit_Date",
+    "Sales_Document",
+    "Ship_To_Party",
+    "Ship_To_Name",
+    "Billing_qty_in_SKU",
+    "Net_Value",
+    "Year-Mo_CD",
+    "Buying_Loc",
+    "Buy_Loc_Name",
+    "MaterialDescription",
+    "BrandName",
+    "DataDate"
+]
+# rename_columns = { "Brand To Use" = "BrandName" } # the source name must be in columns if defined
+
+[[files]]
+name = "ukg_roster"
+pattern = "HR_ROSTER_UKG_{date}"
+table_name = "HR_ROSTER_UKG"
+data_date_type = "roster_date"
+
+[[files]]
+name = "adjustments"
+pattern = "IC_SalesAdjustments_{date}"
+table_name = "IC_SalesAdjustments"
+data_date_type = "adjustments_date"
+
+# Logging Configuration
+[logging]
+log_file = "sftp-to-db.log"
+log_level = "INFO"
+
+# TMA Defined Source Data
+[[source_data]]
+table_name = "IntervalPay"
+[[source_data]]
+table_name = "Terminations"
+[[source_data]]
+table_name = "Loas"
+[[source_data]]
+table_name = "NewHires"
+[[source_data]]
+table_name = "Transfers"
+[[source_data]]
+table_name = "ManualAdjustments"
+[[source_data]]
+table_name = "InlinePromotionLevels"
+[[source_data]]
+table_name = "Paid"
+[[source_data]]
+table_name = "PayCurve"
+[[source_data]]
+table_name = "GoalsMonth"
+[[source_data]]
+table_name = "ConsistencyBonus"
+[[source_data]]
+table_name = "ConsistencyMultiplier"
+[[source_data]]
+table_name = "GoalsAdjustedBrandMonth"
+[[source_data]]
+table_name = "GoalsAdjustedBrandMonth_October_20261119"
+[[source_data]]
+table_name = "GoalsAdjustedBrandMonth_PatrickEvans_20261119"
+[[source_data]]
+table_name = "GoalsAdjustedBrandMonth_WendyForsti_20261119"
+[[source_data]]
+table_name = "GoalsAdjustedBrandMonth_LagunaBeachCollapsed"
+[[source_data]]
+table_name = "HybridTerritories"
+[[source_data]]
+table_name = "RDtoAD"
+[[source_data]]
+table_name = "IC_SalesAdjustments_October_2026_11_20"
+# presidents club ajdustments?
+# presidents club table (historical)
+# inline promotion table (historical)
