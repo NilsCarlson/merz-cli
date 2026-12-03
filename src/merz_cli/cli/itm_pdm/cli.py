@@ -11,14 +11,13 @@ from .run import build_run_parser, run_run
 
 
 def build_itm_pdm_parser(
-    parser: argparse.ArgumentParser,
+    parser: argparse._SubParsersAction,
     config: Config,
     sftp_client: SftpClient,
     db: dict[str, str | pyodbc.Connection],
 ) -> None:
     itm_pdm_parser = parser.add_parser(
         name="itm-pdm",
-        usage="merz itm-pdm",
         description="Manage itm and pdm data, payouts and reports",
         help="Manage itm and pdm data, payouts and reports",
     )

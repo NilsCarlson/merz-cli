@@ -65,11 +65,10 @@ def run_cache(args: argparse.Namespace) -> None:
 
 
 def build_cache_parser(
-    subparsers: argparse.ArgumentParser,
+    subparsers: argparse._SubParsersAction,
 ) -> argparse.ArgumentParser:
     cache_parser = subparsers.add_parser(
         name="cache",
-        usage="itm-pdm cache [OPTION]",
         description="Manage local data cache",
         help="list, view, refresh cached sftp data locally",
     )

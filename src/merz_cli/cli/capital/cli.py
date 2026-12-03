@@ -4,10 +4,9 @@ from .blob import build_blobs_parser, run_blobs
 from .run import build_run_parser, run_run
 
 
-def build_cap_parser(parser: argparse.ArgumentParser):
+def build_cap_parser(parser: argparse._SubParsersAction):
     capital_parser = parser.add_parser(
         name="cap",
-        usage="merz cap",
         description="Manage capital data, payouts and reports",
         help="Manage capital data, payouts and reports",
     )

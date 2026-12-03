@@ -5,7 +5,7 @@ from datetime import date
 
 import polars as pl
 
-from merz_cli.blob import get_latest_capital_blob, get_capital_blobs, get_container
+from merz_cli.blob import get_capital_blobs, get_container, get_latest_capital_blob
 from merz_cli.engine.capital import calculate
 from merz_cli.excel import decrypt_excel_bytes
 from merz_cli.utils import parse_fiscal_year
@@ -24,7 +24,7 @@ def user_select_blob(blobs: list) -> dict:
         print(f"\t{i}   {b.last_modified} \"{b.name}\"")
         valid_blob_ids.append(i)
 
-    blob_id = input("\n\tBlob id: ")
+    blob_id = input(f"\n\tBlob id (leave blank for default [{default_blob_id}]): ")
 
     blob = None
     if blob_id == "":
@@ -114,12 +114,16 @@ def run_run(args: argparse.Namespace):
     print()
 
 
-def build_run_parser(subparsers: argparse.ArgumentParser):
+def build_run_parser(subparsers: argparse._SubParsersAction):
     CONNSTR = os.getenv("MERZ_BLOB_SHARED_CONTAINER_CONNSTR")
     FILE_PASSWORD = os.getenv("CAPITAL_EXCEL_FILE_PASSWORD")
     DB_URI = os.getenv("MERZ18_URI")
 
-    run_parser = subparsers.add_parser("run")
+    run_parser = subparsers.add_parser(
+        name="run",
+        help="Run the capital payout process with a blob file and payout month",
+        description="Run the capital payout process with a blob file and payout month",
+    )
     run_parser.add_argument(
         "-m",
         "--payout-month",

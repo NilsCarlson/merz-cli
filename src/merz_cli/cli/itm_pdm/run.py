@@ -71,8 +71,7 @@ def exec_payout_sp(args: argparse.Namespace):
         "\t@UseLive = 0;"
     )
 
-    if args.verbose:
-        print(f"\n{exec_sp_stmt}")
+    print(f"\n{exec_sp_stmt}")
 
     conn = args.db.get("conn", None)
     assert conn is not None, (
@@ -98,25 +97,21 @@ def run_run(args: argparse.Namespace) -> None:
                 f.table_name, data_date, args.db.get("read_uri", "")
             )
             if not date_in_table:
-                if args.verbose:
-                    print("Date not in Table :::", data_date, f.table_name)
+                print("Date not in Table :::", data_date, f.table_name)
                 _, df = animate_load_sftp_to_db(f, data_date, args)
-                if args.verbose:
-                    print("Loaded file to DB :::", data_date, f.table_name, df.shape)
+                print("Loaded file to DB :::", data_date, f.table_name, df.shape)
             else:
-                if args.verbose:
-                    print("Date Exists in DB :::", data_date, f.table_name)
+                print("Date Exists in DB :::", data_date, f.table_name)
 
     if args.part == "full" or args.part == "exec-sp":
         exec_payout_sp(args)
 
 
 def build_run_parser(
-    subparsers: argparse.ArgumentParser,
+    subparsers: argparse._SubParsersAction,
 ) -> argparse.ArgumentParser:
     run_parser = subparsers.add_parser(
         name="run",
-        usage="itm-pdm run [OPTION]",
         description="Run itm and pdm SQL payout and presidents club calculation pipeline on NTSRV18",
         help="run payout calculations with specified data date(s)",
     )
@@ -130,21 +125,21 @@ def build_run_parser(
         "--sales-date",
         required=True,
         type=lambda x: date.fromisoformat(x),
-        help="Date to use for sales data",
+        help="Date to use for sales data, iso format YYYY-MM-DD",
     )
     run_parser.add_argument(
         "-r",
         "--roster-date",
         required=True,
         type=lambda x: date.fromisoformat(x),
-        help="Date to use for roster",
+        help="Date to use for roster, iso format YYYY-MM-DD",
     )
     run_parser.add_argument(
         "-a",
         "--adjustments-date",
         required=True,
         type=lambda x: date.fromisoformat(x),
-        help="Date to use for sales adjustments data",
+        help="Date to use for sales adjustments data, iso format YYYY-MM-DD",
     )
     run_parser.add_argument(
         "-v",

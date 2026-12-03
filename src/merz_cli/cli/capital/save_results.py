@@ -72,7 +72,31 @@ def save_to_excel(
     print(f"\n\tWRITING EXCEL FILE: \"{excel_wb.filename}\"\n") 
 
     for sheet_name, df in results.items():
-        df.write_excel(workbook=excel_wb, worksheet=sheet_name[:30])
+        revenue_col_formats = {
+            c: "$#,##0.00"
+            for c in df.columns
+            if "revenue" in c.lower()
+        }
+        commission_col_formats = {
+            c: "$#,##0.00"
+            for c in df.columns
+            if "commission" in c.lower()
+        }
+        id_col_formats = {
+            c: "####"
+            for c in df.columns
+            if "bmid" in c.lower()
+        }
+
+        df.write_excel(
+            workbook=excel_wb, 
+            worksheet=sheet_name[:30],
+            column_formats={
+                **id_col_formats,
+                **revenue_col_formats,
+                **commission_col_formats,
+            }
+        )
         print(f"\tWrote sheet: {sheet_name:30} {df.shape}")
 
     excel_wb.close()

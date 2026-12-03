@@ -101,11 +101,10 @@ def run_calc(args: argparse.Namespace) -> None:
     # PRINT 'ValidSp - TODO: inline promotion format';
 
 def build_calc_parser(
-    subparsers: argparse.ArgumentParser,
+    subparsers: argparse._SubParsersAction,
 ) -> argparse.ArgumentParser:
     calc_parser = subparsers.add_parser(
         name="calc",
-        usage="itm-pdm calc",
         description="Run calculation locally",
         help="run specified calculations",
     )
@@ -114,21 +113,21 @@ def build_calc_parser(
         "--sales-date",
         required=True,
         type=lambda x: date.fromisoformat(x),
-        help="Date to use for sales data YYYY-MM-DD",
+        help="Date to use for sales data, iso format YYYY-MM-DD",
     )
     calc_parser.add_argument(
         "-r",
         "--roster-date",
         required=True,
         type=lambda x: date.fromisoformat(x),
-        help="Date to use for roster YYYY-MM-DD",
+        help="Date to use for roster, iso format YYYY-MM-DD",
     )
     calc_parser.add_argument(
         "-a",
         "--adjustments-date",
         required=True,
         type=lambda x: date.fromisoformat(x),
-        help="Date to use for sales adjustments data YYYY-MM-DD",
+        help="Date to use for sales adjustments data, iso format YYYY-MM-DD",
     )
 
     return calc_parser

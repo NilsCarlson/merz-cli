@@ -11,13 +11,13 @@ def calculate_eligibility(
     roster_date: date,
     data_period: str,
     territory_hierarchy: int,
-) -> tuple[pl.DataFrame]:
+) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
     # check if ValidReportRoster table exists
     table_exists_results = db.sql("SELECT 1 FROM information_schema.tables WHERE table_name = 'ValidReportRoster';").fetchall()
     if len(table_exists_results) == 0:
         print("MISSING TABLE: `ValidReportRoster` not in calc database")
         print("No eligibility calculated, need a roster to calculate eligibility")
-        return
+        return (pl.DataFrame(), pl.DataFrame(), pl.DataFrame)
 
     semester_start = semester_start_date(roster_date)
     semester_end = semester_end_date(roster_date)

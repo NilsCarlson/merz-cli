@@ -17,17 +17,13 @@ def run_blobs(args: argparse.Namespace):
     print()
 
 
-def build_blobs_parser(subparsers: argparse.ArgumentParser):
+def build_blobs_parser(subparsers: argparse._SubParsersAction):
     CONNSTR = os.getenv("MERZ_BLOB_SHARED_CONTAINER_CONNSTR")
 
-    blob_parser = subparsers.add_parser("blobs")
-    blob_parser.add_argument(
-        "-d",
-        "--use-latest-blob",
-        action="store_true",
-        required=False,
-        help="Use the most recently uploaded capital file in blob storage",
-        dest="use_latest_blob",
+    blob_parser = subparsers.add_parser(
+        name="blobs",
+        help="List and see all available blobs to calculate capital payouts with",
+        description="List and see all available blobs to calculate capital payouts with",
     )
     blob_parser.add_argument(
         "-c",
