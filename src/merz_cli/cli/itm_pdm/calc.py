@@ -1,4 +1,5 @@
 import argparse
+import logging
 from datetime import date
 
 from console_animation import animate
@@ -10,9 +11,12 @@ from merz_cli.engine.itm_pdm.utils import parse_data_period
 
 from .load import load_sftp_file, load_source_table
 
+logger = logging.getLogger(__name__)
+
 
 def build_sources(args: argparse.Namespace) -> dict:
     db_tables = {}
+    cache_dir = args.ctx.config.paths.cache_dir
 
     # add SFTP files to sources
     for f in args.ctx.config.files:
@@ -22,11 +26,11 @@ def build_sources(args: argparse.Namespace) -> dict:
         )
 
         fname = f.pattern.format(date=data_date.strftime("%Y%m%d"))
-        db_tables[f.table_name] = cache_file_path(fname)
+        db_tables[f.table_name] = cache_file_path(fname, cache_dir=cache_dir)
 
     # add defined data sources to sources
     for source in args.ctx.config.source_data:
-        fp = cache_file_path(source.table_name)
+        fp = cache_file_path(source.table_name, cache_dir=cache_dir)
         db_tables[source.table_name] = fp
 
     return db_tables
@@ -38,6 +42,8 @@ def build_sources(args: argparse.Namespace) -> dict:
     start="Ensuring cache...",
 )
 def ensure_cache_sources(sources: dict, args: argparse.Namespace) -> None:
+    cache_dir = args.ctx.config.paths.cache_dir
+
     # fetch files that dont exist in cache
     # and cache them
     for f in args.ctx.config.files:
@@ -45,6 +51,7 @@ def ensure_cache_sources(sources: dict, args: argparse.Namespace) -> None:
         if fp.exists():
             continue
 
+        logger.info("Caching missing SFTP file %s", fp.stem)
         print(f"\n\tFile not cached ::: {fp.stem} ::: Caching...")
         data_date = date.strptime(fp.stem.split("_")[-1], "%Y%m%d")
         fn, df = load_sftp_file(f, data_date, args.ctx.sftp(), args.ctx.config.sftp)
@@ -54,7 +61,7 @@ def ensure_cache_sources(sources: dict, args: argparse.Namespace) -> None:
         if len(f.rename_columns) > 0:
             df = df.rename(f.rename_columns)
 
-        update_cache(fn, df)
+        update_cache(fn, df, cache_dir=cache_dir)
         print(f"\tCached file ::: {fp.stem}")
 
     # fetch source tables that dont exist in cache
@@ -64,9 +71,10 @@ def ensure_cache_sources(sources: dict, args: argparse.Namespace) -> None:
         if fp.exists():
             continue
 
+        logger.info("Caching missing source table %s", s.table_name)
         print(f"\n\tSource table not cached ::: {s.table_name} ::: Caching...")
         df = load_source_table(s.table_name, args.ctx.db_read_uri())
-        update_cache(s.table_name, df)
+        update_cache(s.table_name, df, cache_dir=cache_dir)
         print(f"\tCached source table ::: {s.table_name}")
 
 

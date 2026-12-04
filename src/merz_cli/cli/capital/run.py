@@ -1,4 +1,5 @@
 import argparse
+import logging
 import os
 import sys
 from datetime import date
@@ -11,6 +12,8 @@ from merz_cli.excel import decrypt_excel_bytes
 from merz_cli.utils import parse_fiscal_year
 
 from .save_results import save_to_database, save_to_excel
+
+logger = logging.getLogger(__name__)
 
 
 def user_select_blob(blobs: list) -> dict:
@@ -67,18 +70,21 @@ def run_run(args: argparse.Namespace):
     assert args.conn_str is not None, (
         "Azure Blob Storage connection string must be provided"
     )
-    blob_container = get_container(args.conn_str)
+    cap_cfg = args.ctx.config.capital
+    blob_container = get_container(args.conn_str, container_name=cap_cfg.blob_container)
 
     # use the latest blob if arg specified or ask the user to pick a blob
     if args.use_latest_blob:
-        blob = get_latest_capital_blob(blob_container)
+        blob = get_latest_capital_blob(blob_container, file_pattern=cap_cfg.blob_file_pattern)
         if blob is None:
             print("\n\tNo matching Capital blobs found in container.\n\tQuitting.")
             sys.exit(1)
         print(f"\nUsing Latest BLOB: {blob.last_modified} \"{blob.name}\"\n")
     else:
-        blobs = get_capital_blobs(blob_container)
+        blobs = get_capital_blobs(blob_container, file_pattern=cap_cfg.blob_file_pattern)
         blob = user_select_blob(blobs)
+
+    logger.info("Running capital payouts for %s using blob '%s'", args.payout_month, blob.name)
 
     # download selected blob
     downloaded_blob = blob_container.download_blob(blob)
@@ -117,8 +123,9 @@ def run_run(args: argparse.Namespace):
         args.payout_month,
         ctm_sales_goal,
         rd_sales_goal,
-        rd_multiplier=1.25,
-        css_multiplier=0.57,
+        rd_multiplier=cap_cfg.rd_multiplier,
+        css_multiplier=cap_cfg.css_multiplier,
+        css_quarter_achievement_payout=cap_cfg.css_quarter_achievement_payout,
     )
 
     print()

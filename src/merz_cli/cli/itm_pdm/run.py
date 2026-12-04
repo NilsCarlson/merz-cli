@@ -1,4 +1,5 @@
 import argparse
+import logging
 from datetime import date
 
 import polars as pl
@@ -7,6 +8,8 @@ from console_animation import animate
 from merz_cli.config import File
 
 from .load import load_sftp_file
+
+logger = logging.getLogger(__name__)
 
 PART_CHOICES = ["full", "sftp-to-db", "exec-sp"]
 
@@ -84,10 +87,12 @@ def exec_payout_sp(args: argparse.Namespace):
         return 
 
     cursor = conn.cursor()
+    logger.info("Executing stored procedure StatementValidProcess")
     cursor.execute(exec_sp_stmt)
 
     conn.commit()
     cursor.close()
+    logger.info("Stored procedure StatementValidProcess completed")
 
 
 def run_run(args: argparse.Namespace) -> None:
@@ -102,10 +107,13 @@ def run_run(args: argparse.Namespace) -> None:
                 f.table_name, data_date, args.ctx.db_read_uri()
             )
             if not date_in_table:
+                logger.info("Loading %s for %s into DB", f.table_name, data_date)
                 print("Date not in Table :::", data_date, f.table_name)
                 _, df = animate_load_sftp_to_db(f, data_date, args)
+                logger.info("Loaded %s (%s rows) for %s", f.table_name, df.height, data_date)
                 print("Loaded file to DB :::", data_date, f.table_name, df.shape)
             else:
+                logger.info("Skipping %s for %s (already in DB)", f.table_name, data_date)
                 print("Date Exists in DB :::", data_date, f.table_name)
 
     if args.part == "full" or args.part == "exec-sp":

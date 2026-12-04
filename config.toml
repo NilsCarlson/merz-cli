@@ -71,8 +71,21 @@ data_date_type = "adjustments_date"
 
 # Logging Configuration
 [logging]
-log_file = "sftp-to-db.log"
+log_file = "merz.log"
 log_level = "INFO"
+
+# Local Paths Configuration
+[paths]
+cache_dir = "~/merz/db/cache"
+capital_output_dir = "~/merz/db/capital"
+
+# Capital Business Unit Configuration
+[capital]
+blob_container = "tma-merz-container"
+blob_file_pattern = "Device Incentive Compensation IN PROCESS"
+rd_multiplier = 1.25
+css_multiplier = 0.57
+css_quarter_achievement_payout = 4000.0
 
 # TMA Defined Source Data
 [[source_data]]

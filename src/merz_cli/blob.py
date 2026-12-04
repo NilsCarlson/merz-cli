@@ -2,17 +2,19 @@ import datetime
 
 from azure.storage.blob import BlobServiceClient
 
+DEFAULT_CONTAINER = "tma-merz-container"
 FILE_PATTERN = "Device Incentive Compensation IN PROCESS".lower()
 
 
-def get_container(conn_str: str):
+def get_container(conn_str: str, container_name: str = DEFAULT_CONTAINER):
     service = BlobServiceClient.from_connection_string(conn_str)
-    return service.get_container_client("tma-merz-container")
+    return service.get_container_client(container_name)
 
 
-def get_capital_blobs(container):
+def get_capital_blobs(container, file_pattern: str = FILE_PATTERN):
+    pattern = file_pattern.lower()
     blob_list = container.list_blobs()
-    return [b for b in blob_list if FILE_PATTERN in b.name.lower()]
+    return [b for b in blob_list if pattern in b.name.lower()]
 
 
 def latest_capital_blob(blob_list):
@@ -26,9 +28,8 @@ def latest_capital_blob(blob_list):
     return latest_blob
 
 
-def get_latest_capital_blob(container):
-    blob_list = container.list_blobs()
-    capital_blobs = [b for b in blob_list if FILE_PATTERN in b.name.lower()]
+def get_latest_capital_blob(container, file_pattern: str = FILE_PATTERN):
+    capital_blobs = get_capital_blobs(container, file_pattern=file_pattern)
     latest_blob = latest_capital_blob(capital_blobs)
     return latest_blob
 

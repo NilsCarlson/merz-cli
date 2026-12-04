@@ -1,23 +1,34 @@
 import os
+from pathlib import Path
 
 import pyodbc
 
-from merz_cli.config import Config, load_config
+from merz_cli.config import Config, load_config, resolve_config_path
 from merz_cli.sftp import SftpClient
 
 
 class AppContext:
-    def __init__(self) -> None:
+    def __init__(self, config_path: Path | None = None) -> None:
         # initialize all as None loaded when called
+        self._config_path: Path | None = config_path
         self._config: Config | None = None
         self._sftp: SftpClient | None = None
         self._db_conn: pyodbc.Connection | None = None
+
+    @property
+    def config_path(self) -> Path:
+        return resolve_config_path(self._config_path)
+
+    @config_path.setter
+    def config_path(self, path: Path | None) -> None:
+        self._config_path = path
+        self._config = None
 
     # access config as a property without ()
     @property
     def config(self) -> Config:
         if self._config is None:
-            self._config = load_config()
+            self._config = load_config(self._config_path)
         return self._config
 
     def sftp(self) -> SftpClient:

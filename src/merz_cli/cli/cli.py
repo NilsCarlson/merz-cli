@@ -1,7 +1,8 @@
 import argparse
+from pathlib import Path
 
-from merz_cli.config import CONFIG_FILE_PATH
 from merz_cli.context import AppContext
+from merz_cli.logging import setup_logging
 
 from .capital import build_cap_parser
 from .itm_pdm import build_itm_pdm_parser
@@ -14,6 +15,12 @@ def run_cli(ctx: AppContext) -> None:
             "Manage merz data, payouts, and reports. "
             "Each sub command takes -h|--help for help, e.g. `merz itm-pdm --help`"
         ),
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="Path to config.toml (overrides MERZ_CONFIG and default path)",
     )
     parser.add_argument(
         "--debug",
@@ -33,11 +40,15 @@ def run_cli(ctx: AppContext) -> None:
 
     # if not print help
     args = parser.parse_args()
+    if args.config is not None:
+        ctx.config_path = args.config
+
     if args.debug:
         breakpoint()
 
     if args.sales_force is not None and hasattr(args, "func"):
+        setup_logging(ctx.config.logging)
         args.func(args)
     else:
-        print(f"\nconfig file: {CONFIG_FILE_PATH}\n")
+        print(f"\nconfig file: {ctx.config_path}\n")
         parser.print_help()

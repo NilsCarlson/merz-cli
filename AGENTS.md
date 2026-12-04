@@ -9,7 +9,7 @@
 
 ## Critical Runtime Gotchas
 
-- **Config file location**: `src/merz_cli/config.py` reads `~/.config/itm-pdm-pay/config.toml`, **not** the repo's `./config.toml`. Keep them in sync when changing config schema or defaults.
+- **Config file location**: `src/merz_cli/config.py` reads `~/.config/merz/config.toml`, **not** the repo's `./config.toml`. Keep them in sync when changing config schema or defaults.
 - **Lazy runtime connections**: `src/merz_cli/context.py` (`AppContext`) lazily loads `config.toml` and opens SFTP / `pyodbc` connections only when a subcommand accesses them, closing any opened resources on exit.
 - **Interactive prompts**: `cap run` (without `--use-latest-blob`, or when overwriting DB tables/Excel files) and `itm-pdm run exec-sp` prompt on `stdin`.
 - **Hardcoded local paths**:

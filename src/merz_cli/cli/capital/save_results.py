@@ -55,8 +55,9 @@ def save_to_database(
 
 
 def get_results_excel_path(
-    payout_month: date, 
-    write_local: bool, 
+    payout_month: date,
+    write_local: bool,
+    output_dir: Path | None = None,
 ) -> str:
     # format payout month to use in file name
     payout_month_str = payout_month.strftime("%Y%m")
@@ -65,14 +66,15 @@ def get_results_excel_path(
 
     # set path to file name if write local is true
     if write_local:
-        return excel_file_name 
+        return excel_file_name
 
     # format payout month to use as payout month directory name
     payout_month_db_dir_name = payout_month.strftime("%Y-%m")
+    base_dir = output_dir if output_dir is not None else Path("~/merz/db/capital").expanduser()
     # create excel file path
-    excel_file_path = os.path.expanduser(f"~/merz/db/capital/{payout_month_db_dir_name}/results/{excel_file_name}")
+    excel_file_path = base_dir / payout_month_db_dir_name / "results" / excel_file_name
 
-    return excel_file_path
+    return str(excel_file_path)
 
 
 def filter_only_payout_month(payout_month: date, results: dict[str, pl.DataFrame]) -> dict[str, pl.DataFrame]:
@@ -95,8 +97,15 @@ def filter_only_payout_month(payout_month: date, results: dict[str, pl.DataFrame
 def save_to_excel(
     results: dict[str, pl.DataFrame], args: argparse.Namespace
 ) -> None:
+    output_dir = (
+        args.ctx.config.paths.capital_output_dir
+        if hasattr(args, "ctx") and args.ctx is not None
+        else None
+    )
     # get the excel file path to write the dataframes to as sheets
-    excel_file_path = get_results_excel_path(args.payout_month, args.write_excel_local)
+    excel_file_path = get_results_excel_path(
+        args.payout_month, args.write_excel_local, output_dir=output_dir
+    )
 
     # check if the file path exists
     # as the user to overwrite or skip writing to excel

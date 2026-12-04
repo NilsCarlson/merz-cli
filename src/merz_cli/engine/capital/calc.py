@@ -17,6 +17,7 @@ def calculate_payouts(
     rd_sale_count_goal: pl.DataFrame,
     rd_multiplier: float,
     css_multiplier: float,
+    css_quarter_achievement_payout: float,
 ):
     roster = roster.filter(pl.col("BusinessUnit").eq("Capital"))
 
@@ -93,7 +94,7 @@ def calculate_payouts(
         ctm_commission=ctm_commission,
         ctm_quarter_achievement=ctm_quarter_achievement,
         css_multiplier=css_multiplier,
-        css_quarter_achievement_payout=4000.0,
+        css_quarter_achievement_payout=css_quarter_achievement_payout,
     )
 
     return {
