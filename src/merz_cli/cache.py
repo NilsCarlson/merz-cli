@@ -1,3 +1,4 @@
+from collections.abc import Generator
 from datetime import date
 from pathlib import Path
 
@@ -7,6 +8,7 @@ CACHE_DIR = Path("~/merz/db/cache").expanduser()
 
 
 def list_cache() -> Generator[Path]:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
     return CACHE_DIR.iterdir()
 
 
@@ -21,8 +23,9 @@ def check_cache(filename) -> pl.DataFrame | None:
     return None
 
 
-def update_cache(filename: str, df: pl.DataFrame) -> bool:
-    return df.write_parquet(cache_file_path(filename))
+def update_cache(filename: str, df: pl.DataFrame) -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    df.write_parquet(cache_file_path(filename))
 
 
 def get_latest_dates() -> tuple[date, date]:
