@@ -143,11 +143,11 @@ def calculate_rd(
             .then(0)
             .otherwise(
                 pl.col("PrevQuarterCount")
-                .le(pl.col("PrevQuarterGoal"))
+                .lt(pl.col("PrevQuarterGoal"))
                 .mul(pl.col("PrevQuarterPayout"))
                 .add(
                     pl.col("QuarterCount")
-                    .le(pl.col("QuarterGoal"))
+                    .lt(pl.col("QuarterGoal"))
                     .mul(pl.col("QuarterPayout"))
                 )
             )

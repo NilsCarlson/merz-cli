@@ -127,7 +127,6 @@ def calculate_css(
             pl.col("Fiscal Quarter").sub(1).floordiv(2).add(1).alias("FYSemesterNum")
         )
         .filter(pl.col("FYSemesterNum").eq(fy_semester))
-        .filter(pl.col("FYSemesterNum").eq(fy_semester))
         .group_by("TerritoryID_CSS", "TBMID_CSS", "FYSemesterNum")
         .agg(
             pl.sum("Sale Count Goal"),
@@ -158,11 +157,11 @@ def calculate_css(
             .then(0)
             .otherwise(
                 pl.col("PrevQuarterCount")
-                .le(pl.col("PrevQuarterGoal"))
+                .lt(pl.col("PrevQuarterGoal"))
                 .mul(pl.col("PrevQuarterPayout"))
                 .add(
                     pl.col("QuarterCount")
-                    .le(pl.col("QuarterGoal"))
+                    .lt(pl.col("QuarterGoal"))
                     .mul(pl.col("QuarterPayout"))
                 )
             )
