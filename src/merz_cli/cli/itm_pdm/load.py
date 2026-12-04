@@ -1,4 +1,3 @@
-import os
 from datetime import date
 from pathlib import Path
 
@@ -52,10 +51,13 @@ def load_sftp_date(
     return dfs
 
 
+def load_source_table(table_name: str, uri: str) -> pl.DataFrame:
+    return pl.read_database_uri(f"SELECT * FROM {table_name}", uri)
+
+
 def load_source_data(config: Config, uri: str) -> dict[str, pl.DataFrame]:
     dfs = {}
     for source in config.source_data:
-        df = pl.read_database_uri(f"SELECT * FROM {source.table_name}", uri)
-        dfs[source.table_name] = df
+        dfs[source.table_name] = load_source_table(source.table_name, uri)
 
     return dfs

@@ -57,7 +57,7 @@ def run_cache(args: argparse.Namespace) -> None:
                 f" {datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M:%S')}"
                 f" {stat.st_size}"
             )
-            print("defined", print_str)
+            print(print_str)
 
     if args.path:
         print()
@@ -95,11 +95,6 @@ def build_cache_parser(
         "--path",
         action="store_true",
         help="Show path to cache directory",
-    )
-    cache_parser.add_argument(
-        "--quiet",
-        action="store_true",
-        help="Do Not list the cache",
     )
 
     return cache_parser

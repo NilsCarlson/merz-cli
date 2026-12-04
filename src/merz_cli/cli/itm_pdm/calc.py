@@ -8,7 +8,7 @@ from merz_cli.engine.itm_pdm import db_add_sources, get_db
 from merz_cli.engine.itm_pdm.pipeline import execute_pipeline
 from merz_cli.engine.itm_pdm.utils import parse_data_period
 
-from .load import load_sftp_file
+from .load import load_sftp_file, load_source_table
 
 
 def build_sources(args: argparse.Namespace) -> dict:
@@ -39,7 +39,7 @@ def build_sources(args: argparse.Namespace) -> dict:
 )
 def ensure_cache_sources(sources: dict, args: argparse.Namespace) -> None:
     # fetch files that dont exist in cache
-    # anc cache them
+    # and cache them
     for f in args.ctx.config.files:
         fp = sources[f.table_name]
         if fp.exists():
@@ -48,21 +48,26 @@ def ensure_cache_sources(sources: dict, args: argparse.Namespace) -> None:
         print(f"\n\tFile not cached ::: {fp.stem} ::: Caching...")
         data_date = date.strptime(fp.stem.split("_")[-1], "%Y%m%d")
         fn, df = load_sftp_file(f, data_date, args.ctx.sftp(), args.ctx.config.sftp)
+
+        if len(f.columns) > 0:
+            df = df.select(f.columns)
+        if len(f.rename_columns) > 0:
+            df = df.rename(f.rename_columns)
+
         update_cache(fn, df)
         print(f"\tCached file ::: {fp.stem}")
 
-    # fetch files that dont exist in cache
-    # anc cache them
+    # fetch source tables that dont exist in cache
+    # and cache them
     for s in args.ctx.config.source_data:
         fp = sources[s.table_name]
         if fp.exists():
             continue
 
-        print(f"File not cached... {fp.stem}\n...\nCaching...")
-        data_date = date.strptime(fp.stem.split("_")[-1], "%Y%m%d")
-        fn, df = load_sftp_file(f, data_date, args.ctx.sftp(), args.ctx.config.sftp)
-        update_cache(fn, df)
-        print(f"Cached file {fp.stem}")
+        print(f"\n\tSource table not cached ::: {s.table_name} ::: Caching...")
+        df = load_source_table(s.table_name, args.ctx.db_read_uri())
+        update_cache(s.table_name, df)
+        print(f"\tCached source table ::: {s.table_name}")
 
 
 def run_calc(args: argparse.Namespace) -> None:
