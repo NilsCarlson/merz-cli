@@ -14,6 +14,11 @@ from .save_results import save_to_database, save_to_excel
 
 
 def user_select_blob(blobs: list) -> dict:
+    # check if blobs are empty or None
+    if not blobs:
+        print("\n\tNo matching Capital blobs found in container.\n\tQuitting.")
+        sys.exit(1)
+
     # sort by modified time, ascending order
     blobs.sort(key=lambda b: b.last_modified)
 
@@ -30,11 +35,11 @@ def user_select_blob(blobs: list) -> dict:
     # print each blob, id, and date
     for i, b in enumerate(blobs):
         print(f"\t{i}   {b.last_modified.strftime("%Y-%m-%d %H:%M")}   \"{b.name}\"")
-        valid_blob_ids.append(i)
 
     # ask user to select blob id
     blob_id = input(f"\n\tBlob id ('d' for default id={default_blob_id}, non number to cancel 'n'): ")
 
+    # decide action from user input
     blob = None
     if blob_id == "d":
         # use default blob if left blank
@@ -46,7 +51,7 @@ def user_select_blob(blobs: list) -> dict:
         sys.exit()
     elif int(blob_id) >= len(blobs):
         # quit the program if selected blob is out of the list
-        print(f"\n\tSelected blob '{blob_id}', must be in range 0-{len(blobs)}\n\tQuitting, select valid blob to run")
+        print(f"\n\tSelected blob '{blob_id}', must be in range 0-{len(blobs) - 1}\n\tQuitting, select valid blob to run")
         sys.exit()
     else:
         # use input blob id
@@ -67,6 +72,9 @@ def run_run(args: argparse.Namespace):
     # use the latest blob if arg specified or ask the user to pick a blob
     if args.use_latest_blob:
         blob = get_latest_capital_blob(blob_container)
+        if blob is None:
+            print("\n\tNo matching Capital blobs found in container.\n\tQuitting.")
+            sys.exit(1)
         print(f"\nUsing Latest BLOB: {blob.last_modified} \"{blob.name}\"\n")
     else:
         blobs = get_capital_blobs(blob_container)

@@ -1,6 +1,7 @@
 import argparse
 import os
 from datetime import date
+from pathlib import Path
 
 import polars as pl
 from xlsxwriter import Workbook
@@ -20,7 +21,7 @@ def ask_db_write(df: pl.DataFrame, table_name: str, db_uri: str):
         overwrite = input(f"\tTable '{table_name}' already exists\n\toverwrite it? (y/N): ")
 
         # skip if user did not confirm overwrite
-        if overwrite != "y":
+        if overwrite.strip().lower() != "y":
             print(f"\t!! Aborted write of table '{table_name}'\n")
             return 
 
@@ -103,7 +104,7 @@ def save_to_excel(
         print(f"\n\tFile Path: \"{excel_file_path}\"")
         confirm = input("\tThe file path exist do you want to overwrite? (y/N):")
 
-        if confirm.lower() != "y":
+        if confirm.strip().lower() != "y":
             print("\n\tNot saving to excel.\n")
             return 
 
@@ -111,6 +112,9 @@ def save_to_excel(
     # keeps current quarter achievement results
     if args.write_only_payout_month:
         results = filter_only_payout_month(args.payout_month, results)
+
+    # ensure output directory exists before creating workbook
+    Path(excel_file_path).parent.mkdir(parents=True, exist_ok=True)
 
     # create workbook
     excel_wb = Workbook(excel_file_path)
