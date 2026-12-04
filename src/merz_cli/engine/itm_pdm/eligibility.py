@@ -14,7 +14,7 @@ def calculate_eligibility(
     territory_hierarchy: int,
 ) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
     # check if ValidReportRoster table exists
-    if table_exists(db, "ValidReportRoster"):
+    if not table_exists(db, "ValidReportRoster"):
         print("MISSING TABLE: 'ValidReportRoster' not in calc database")
         print("No eligibility calculated, need a roster to calculate eligibility")
         return (pl.DataFrame(), pl.DataFrame(), pl.DataFrame())
@@ -48,7 +48,7 @@ def calculate_eligibility(
             # caclulate what month in the active semester the rep was hired
             # 0 if hire before the semester
             pl.when(pl.col("HireDate") > semester_start)
-            .then(pl.col("HireDate").dt.month().mod(6))
+            .then(pl.col("HireDate").dt.month().sub(1).mod(6).add(1))
             .otherwise(0)
             .alias("HireMonth")
         )

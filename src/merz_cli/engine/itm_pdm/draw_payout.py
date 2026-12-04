@@ -15,6 +15,6 @@ def calculate_draw_payout(db: duckdb.DuckDBPyConnection):
             "Net_Value"
         )
     )
-    db.execute("CREATE OR REPLACE ValidDrawPayout AS SELECT * FROM sales;")
+    db.execute("CREATE OR REPLACE TABLE ValidDrawPayout AS SELECT * FROM sales;")
     db.table("ValidDrawPayout").show()
     # db.table("ValidSalesAdjusted").show()

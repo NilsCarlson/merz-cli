@@ -47,7 +47,6 @@ def adjusted_sales(
     #           .alias("BrandName")
     #
 
-    breakpoint()
     sales = (
         db.table("HistoricalProductSales").pl()
         .with_columns(

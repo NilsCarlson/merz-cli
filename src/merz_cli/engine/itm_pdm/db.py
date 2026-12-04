@@ -31,4 +31,4 @@ def table_exists(db: duckdb.DuckDBPyConnection, table_name: str) -> bool:
         SELECT 1 FROM information_schema.tables 
         WHERE table_name = '{table_name}';
     """).fetchall()
-    return len(table_exists_results) == 0
+    return len(table_exists_results) > 0
