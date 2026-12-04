@@ -9,8 +9,8 @@ from merz_cli.sftp import SftpClient
 
 class AppContext:
     def __init__(self, config_path: Path | None = None) -> None:
-        # initialize all as None loaded when called
         self._config_path: Path | None = config_path
+        # initialize these as None, lazy initalization happens when called
         self._config: Config | None = None
         self._sftp: SftpClient | None = None
         self._db_conn: pyodbc.Connection | None = None
@@ -32,6 +32,7 @@ class AppContext:
         return self._config
 
     def sftp(self) -> SftpClient:
+        # initialize and connect the sftp client
         if self._sftp is None:
             client = SftpClient(
                 host=self.config.sftp.host,
@@ -44,6 +45,7 @@ class AppContext:
         return self._sftp
 
     def db_conn(self) -> pyodbc.Connection:
+        # get database connection
         if self._db_conn is None:
             self._db_conn = pyodbc.connect(os.getenv("MERZ18_CONNSTR", ""))
         return self._db_conn
@@ -68,6 +70,7 @@ class AppContext:
             if db_conn is not None:
                 db_conn.close()
 
+    # with context 
     def __enter__(self) -> "AppContext":
         return self
 
