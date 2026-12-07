@@ -44,10 +44,13 @@ def calculate_consistency(state: PipelineState) -> pl.DataFrame:
 
     # Look up prior-semester consistency snapshot if available in cache/DB
     prev_period = _prev_data_period(state.data_period)
-    if state.has_source("ValidConsistency"):
-        hist = state.source("ValidConsistency").filter(
-            pl.col("DataPeriod") == prev_period
-        )
+    hist_table = (
+        "HistoricalConsistency"
+        if state.has_source("HistoricalConsistency")
+        else ("ValidConsistency" if state.has_source("ValidConsistency") else None)
+    )
+    if hist_table is not None:
+        hist = state.source(hist_table).filter(pl.col("DataPeriod") == prev_period)
         if hist.height > 0:
             max_date = hist["DataDate"].max()
             prev_perf = (

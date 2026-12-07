@@ -78,7 +78,7 @@ log_level = "INFO"
 [paths]
 cache_dir = "~/merz/db/cache"
 capital_output_dir = "~/merz/db/capital"
-itm_pdm_output_dir = "~/merz/db/itm_pdm"
+itm_pdm_output_dir = "~/merz/db/itm-pdm"
 
 # Capital Business Unit Configuration
 [capital]
@@ -151,3 +151,36 @@ table_name = "MultiplierDenominator"
 table_name = "ConsistencyMedal"
 [[source_data]]
 table_name = "PresidentsClubTerritoryAdjustments"
+[[source_data]]
+table_name = "HistoricalConsistency"
+query = """
+SELECT c.*
+FROM ValidConsistency AS c
+INNER JOIN (
+    SELECT DataPeriod, MAX(DataDate) AS MaxDataDate
+    FROM ValidConsistency
+    GROUP BY DataPeriod
+) AS m ON c.DataPeriod = m.DataPeriod AND c.DataDate = m.MaxDataDate
+"""
+[[source_data]]
+table_name = "HistoricalPresidentsClub"
+query = """
+SELECT p.*
+FROM ValidPresidentsClub AS p
+INNER JOIN (
+    SELECT DataPeriod, MAX(DataDate) AS MaxDataDate
+    FROM ValidPresidentsClub
+    GROUP BY DataPeriod
+) AS m ON p.DataPeriod = m.DataPeriod AND p.DataDate = m.MaxDataDate
+"""
+[[source_data]]
+table_name = "HistoricalInlinePromotion"
+query = """
+SELECT i.*
+FROM ValidInlinePromotion AS i
+INNER JOIN (
+    SELECT DataPeriod, RosterDataDate, MAX(DataDate) AS MaxDataDate
+    FROM ValidInlinePromotion
+    GROUP BY DataPeriod, RosterDataDate
+) AS m ON i.DataPeriod = m.DataPeriod AND i.RosterDataDate = m.RosterDataDate AND i.DataDate = m.MaxDataDate
+"""

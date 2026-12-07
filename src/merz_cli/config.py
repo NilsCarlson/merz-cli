@@ -24,7 +24,7 @@ class PathsConfig(BaseModel):
         default_factory=lambda: Path("~/merz/db/capital").expanduser()
     )
     itm_pdm_output_dir: Path = Field(
-        default_factory=lambda: Path("~/merz/db/itm_pdm").expanduser()
+        default_factory=lambda: Path("~/merz/db/itm-pdm").expanduser()
     )
 
     @field_validator("cache_dir", "capital_output_dir", "itm_pdm_output_dir", mode="after")

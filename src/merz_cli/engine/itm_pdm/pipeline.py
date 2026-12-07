@@ -13,6 +13,7 @@ from .eligibility_payout import (
 )
 from .goals import adjusted_goals
 from .inline_promotion import calculate_inline_promotion
+from .payout_format import format_payouts
 from .presidents_club import calculate_presidents_club
 from .roster import processed_roster
 from .sales import adjusted_sales
@@ -51,7 +52,7 @@ def execute_pipeline(
     calculate_presidents_club(state)
     calculate_inline_promotion(state)
 
-    # Phase 4 TODO:
-    # - format_payouts(state)
+    # Phase 4: Final Formatted Outputs
+    format_payouts(state)
 
     return state

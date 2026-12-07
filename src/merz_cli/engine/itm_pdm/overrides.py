@@ -24,6 +24,7 @@ HEATHER_BANES_TERRITORY = "LU1030410"
 HEATHER_BANES_HIRE_DATE = "2022-03-21"
 LAGUNA_BEACH_TERRITORY = "LU2020108"
 LAGUNA_BEACH_COLLAPSE_DATE = date(2026, 8, 31)
+OCT_SALES_ADJ_CUTOFF_DATE = date(2026, 12, 2)
 TARYN_BLAIR_ID = "803477"
 CHRIS_VANDYK_ID = "803406"
 
@@ -288,31 +289,34 @@ def apply_sales_overrides(
     adjusted: pl.DataFrame,
     state: PipelineState,
 ) -> pl.DataFrame:
-    """Apply period-specific 2026S2 sales adjustment tables."""
+    """Apply period-specific 2026S2 sales adjustment tables without double-counting."""
     if (
         state.data_period == "2026S2"
         and state.sales_through >= date(2026, 10, 1)
+        and state.adjustments_date < OCT_SALES_ADJ_CUTOFF_DATE
         and state.has_source("IC_SalesAdjustments_October_2026_11_20")
     ):
         oct_adj = (
             state.source("IC_SalesAdjustments_October_2026_11_20")
             .with_columns(
-                pl.lit("adjustment-")
-                .add(pl.col("TerritoryID"))
-                .add("-")
-                .add(pl.col("Product"))
-                .add("-")
-                .add(pl.col("Adjustments").cast(str))
-                .add("-")
-                .add(pl.col("Year-Mo"))
-                .alias("UniqueKey"),
-                pl.lit("PDS").alias("RepType"),
                 pl.col("Year-Mo").str.to_date("%Y-%m").alias("Credit_Date"),
+                pl.lit("PDS").alias("RepType"),
                 pl.lit(state.sales_date).alias("DataDate"),
                 pl.lit(state.adjustments_date).alias("AdjustmentsDataDate"),
                 pl.lit(state.data_period).alias("DataPeriod"),
             )
             .rename({"Adjustments": "Net_Value", "Product": "BrandName"})
+            .with_columns(
+                pl.lit("adjustment-")
+                .add(pl.col("TerritoryID"))
+                .add("-")
+                .add(pl.col("BrandName"))
+                .add("-")
+                .add(pl.col("Net_Value").cast(str))
+                .add("-")
+                .add(pl.col("Credit_Date").dt.to_string("%Y-%m-%d"))
+                .alias("UniqueKey"),
+            )
             .select(
                 "UniqueKey",
                 "TerritoryID",
@@ -325,7 +329,20 @@ def apply_sales_overrides(
                 "DataPeriod",
             )
         )
-        adjusted = pl.concat([adjusted, oct_adj], how="diagonal")
+
+        # Only append rows not already present in IC_SalesAdjustments (Merz added
+        # these 4 adjustments to the official SFTP file starting 2026-11-22).
+        existing_adj_keys = adjusted.filter(
+            pl.col("UniqueKey").str.starts_with("adjustment-")
+        ).select("TerritoryID", "RepType", "BrandName", "Credit_Date", "Net_Value")
+
+        oct_adj = oct_adj.join(
+            existing_adj_keys,
+            on=["TerritoryID", "RepType", "BrandName", "Credit_Date", "Net_Value"],
+            how="anti",
+        )
+        if oct_adj.height > 0:
+            adjusted = pl.concat([adjusted, oct_adj], how="diagonal")
 
     return adjusted
 

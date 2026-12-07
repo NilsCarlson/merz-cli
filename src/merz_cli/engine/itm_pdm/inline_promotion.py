@@ -47,9 +47,18 @@ def calculate_inline_promotion(state: PipelineState) -> pl.DataFrame:
         pl.when(pl.col("Eligibility") < 1.0).then(0).otherwise(1).alias("Eligibility")
     )
 
-    # Look up prior-quarter/semester points if historical ValidInlinePromotion is cached
-    if state.has_source("ValidInlinePromotion"):
-        hist = state.source("ValidInlinePromotion").filter(
+    # Look up prior-quarter/semester points if historical snapshot is cached
+    hist_promo_table = (
+        "HistoricalInlinePromotion"
+        if state.has_source("HistoricalInlinePromotion")
+        else (
+            "ValidInlinePromotion"
+            if state.has_source("ValidInlinePromotion")
+            else None
+        )
+    )
+    if hist_promo_table is not None:
+        hist = state.source(hist_promo_table).filter(
             (pl.col("DataPeriod") == prev_period)
             & (pl.col("RosterDataDate") < quarter_start)
         )

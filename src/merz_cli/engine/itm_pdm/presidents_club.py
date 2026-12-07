@@ -258,8 +258,13 @@ def calculate_presidents_club(state: PipelineState) -> pl.DataFrame:
 
     # 5. Roll in prior-semester YTD performance for S1 (H2 of FY) runs if cached
     prev_period = _prev_fy_semester(state.data_period)
-    if prev_period is not None and state.has_source("ValidPresidentsClub"):
-        prev_hist = state.source("ValidPresidentsClub").filter(
+    hist_pclub_table = (
+        "HistoricalPresidentsClub"
+        if state.has_source("HistoricalPresidentsClub")
+        else ("ValidPresidentsClub" if state.has_source("ValidPresidentsClub") else None)
+    )
+    if prev_period is not None and hist_pclub_table is not None:
+        prev_hist = state.source(hist_pclub_table).filter(
             pl.col("DataPeriod") == prev_period
         )
         if prev_hist.height > 0:
