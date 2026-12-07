@@ -78,6 +78,7 @@ log_level = "INFO"
 [paths]
 cache_dir = "~/merz/db/cache"
 capital_output_dir = "~/merz/db/capital"
+itm_pdm_output_dir = "~/merz/db/itm_pdm"
 
 # Capital Business Unit Configuration
 [capital]
@@ -86,6 +87,20 @@ blob_file_pattern = "Device Incentive Compensation IN PROCESS"
 rd_multiplier = 1.25
 css_multiplier = 0.57
 css_quarter_achievement_payout = 4000.0
+
+# ITM/PDM Business Unit Configuration
+[itm_pdm]
+region_pay_multiplier = 1.42
+loa_min_threshold = 0.9
+loa_terr_bonus = 3750.0
+loa_monthly_stipend = 3000.0
+loa_region_kicker_days = 30
+new_hire_m34_min_attainment = 0.8
+nation_target_pay = 60000.0
+pclub_attainment_weight = 0.8
+pclub_volume_weight = 0.2
+shared_territories = ["LU1030410"]
+area_fixed_divisors = { LU1030000 = 5.0 }
 
 # TMA Defined Source Data
 [[source_data]]
@@ -128,6 +143,11 @@ table_name = "HybridTerritories"
 table_name = "RDtoAD"
 [[source_data]]
 table_name = "IC_SalesAdjustments_October_2026_11_20"
-# presidents club ajdustments?
-# presidents club table (historical)
-# inline promotion table (historical)
+[[source_data]]
+table_name = "TargetPay"
+[[source_data]]
+table_name = "MultiplierDenominator"
+[[source_data]]
+table_name = "ConsistencyMedal"
+[[source_data]]
+table_name = "PresidentsClubTerritoryAdjustments"

@@ -43,6 +43,7 @@ def run_cli(ctx: AppContext) -> None:
     if args.config is not None:
         ctx.config_path = args.config
 
+    # enter breakpoint if debug set
     if args.debug:
         breakpoint()
 

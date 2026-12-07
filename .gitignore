@@ -15,3 +15,6 @@ wheels/
 
 # Logs
 *.log
+
+# temp files
+*.xlsx

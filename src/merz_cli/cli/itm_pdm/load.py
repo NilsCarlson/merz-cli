@@ -51,13 +51,18 @@ def load_sftp_date(
     return dfs
 
 
-def load_source_table(table_name: str, uri: str) -> pl.DataFrame:
-    return pl.read_database_uri(f"SELECT * FROM {table_name}", uri)
+def load_source_table(
+    table_name: str, uri: str, query: str | None = None
+) -> pl.DataFrame:
+    stmt = query if query else f"SELECT * FROM {table_name}"
+    return pl.read_database_uri(stmt, uri)
 
 
 def load_source_data(config: Config, uri: str) -> dict[str, pl.DataFrame]:
     dfs = {}
     for source in config.source_data:
-        dfs[source.table_name] = load_source_table(source.table_name, uri)
+        dfs[source.table_name] = load_source_table(
+            source.table_name, uri, query=source.query
+        )
 
     return dfs

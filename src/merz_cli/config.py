@@ -23,11 +23,30 @@ class PathsConfig(BaseModel):
     capital_output_dir: Path = Field(
         default_factory=lambda: Path("~/merz/db/capital").expanduser()
     )
+    itm_pdm_output_dir: Path = Field(
+        default_factory=lambda: Path("~/merz/db/itm_pdm").expanduser()
+    )
 
-    @field_validator("cache_dir", "capital_output_dir", mode="after")
+    @field_validator("cache_dir", "capital_output_dir", "itm_pdm_output_dir", mode="after")
     @classmethod
     def _expand_path(cls, v: Path) -> Path:
         return v.expanduser()
+
+
+class ItmPdmConfig(BaseModel):
+    region_pay_multiplier: float = 1.42
+    loa_min_threshold: float = 0.9
+    loa_terr_bonus: float = 3750.0
+    loa_monthly_stipend: float = 3000.0
+    loa_region_kicker_days: int = 30
+    new_hire_m34_min_attainment: float = 0.8
+    nation_target_pay: float = 60000.0
+    pclub_attainment_weight: float = 0.8
+    pclub_volume_weight: float = 0.2
+    shared_territories: list[str] = Field(default_factory=lambda: ["LU1030410"])
+    area_fixed_divisors: dict[str, float] = Field(
+        default_factory=lambda: {"LU1030000": 5.0}
+    )
 
 
 class CapitalConfig(BaseModel):
@@ -63,6 +82,7 @@ class Hierarchy(BaseModel):
 
 class SourceTable(BaseModel):
     table_name: str
+    query: str | None = None
 
 
 class File(BaseModel):
@@ -95,6 +115,7 @@ class Config(BaseModel):
     sales_forces: list[SalesForce]
     paths: PathsConfig = Field(default_factory=PathsConfig)
     capital: CapitalConfig = Field(default_factory=CapitalConfig)
+    itm_pdm: ItmPdmConfig = Field(default_factory=ItmPdmConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
 

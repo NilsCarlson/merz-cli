@@ -1,0 +1,308 @@
+"""Isolated 2026S2+ employee, territory, and period-specific overrides.
+
+Keeping business exceptions here prevents core calculation modules from
+accumulating inline hardcoded employee IDs and date checks.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import TYPE_CHECKING
+
+import polars as pl
+
+if TYPE_CHECKING:
+    from .state import PipelineState
+
+
+# ---------------------------------------------------------------------------
+# Roster constants & overrides
+# ---------------------------------------------------------------------------
+NEIL_TOMPKIN_AREA_TERRITORY = "LU1010001"
+HEATHER_BANES_ID = "802734"
+HEATHER_BANES_TERRITORY = "LU1030410"
+HEATHER_BANES_HIRE_DATE = "2022-03-21"
+LAGUNA_BEACH_TERRITORY = "LU2020108"
+LAGUNA_BEACH_COLLAPSE_DATE = date(2026, 8, 31)
+TARYN_BLAIR_ID = "803477"
+CHRIS_VANDYK_ID = "803406"
+
+# ---------------------------------------------------------------------------
+# Active 2026S2 employee exception constants (used in Phase 2 & 3)
+# ---------------------------------------------------------------------------
+JOY_MCARTHUR_ID = "801169"
+JOY_MCARTHUR_TERRITORY = "LU1020207"
+BRANDON_BIXLER_ID = "803412"
+JENNIFER_BAILLY_ID = "801784"
+ALEX_SHAYLER_ID = "802131"
+KATHY_HABERT_ID = "802333"
+MADISON_WOJTKOWIAK_ID = "803350"
+PEYTON_LECOMPTE_ID = "803550"
+ABIGAIL_LAMB_ID = "803542"
+LARRY_WOODWARD_ID = "802476"
+CINTHYA_FLORES_TERRITORY = "LU2010308"
+
+FIRST_WORKDAY_HIRE_OVERRIDES: dict[str, tuple[date, date]] = {
+    # EE ID -> (actual hire date, effective start date for draw/catchup credit)
+    PEYTON_LECOMPTE_ID: (date(2026, 8, 3), date(2026, 7, 31)),
+    ABIGAIL_LAMB_ID: (date(2026, 7, 7), date(2026, 6, 30)),
+}
+
+
+def apply_roster_overrides(
+    roster: pl.DataFrame,
+    roster_date: date,
+) -> pl.DataFrame:
+    """Apply active 2026S2+ roster adjustments before splitting hierarchies."""
+    # Exclude Neil Tompkin's non-IC Area Territory
+    roster = roster.filter(pl.col("TerritoryID") != NEIL_TOMPKIN_AREA_TERRITORY)
+
+    # Mirror Heather Banes on shared territory LU1030410 if missing from roster
+    if roster.filter(pl.col("TBMID") == HEATHER_BANES_ID).height == 0:
+        mirror_rows = roster.filter(pl.col("TerritoryID") == HEATHER_BANES_TERRITORY)
+        if mirror_rows.height > 0:
+            heather_row = mirror_rows.head(1).with_columns(
+                pl.lit("Heather Banes").alias("TBM"),
+                pl.lit(HEATHER_BANES_ID).alias("TBMID"),
+                pl.lit(HEATHER_BANES_HIRE_DATE).alias("TBMDateHired"),
+            )
+            roster = roster.vstack(heather_row)
+
+    # Remove Laguna Beach territory starting August 31, 2026
+    if roster_date >= LAGUNA_BEACH_COLLAPSE_DATE:
+        roster = roster.filter(pl.col("TerritoryID") != LAGUNA_BEACH_TERRITORY)
+
+    return roster
+
+
+def apply_territory_id_overrides(territories: pl.DataFrame) -> pl.DataFrame:
+    """Backfill missing employee IDs on territory roster rows."""
+    return territories.with_columns(
+        pl.when(pl.col("TBM").str.contains("Taryn") & pl.col("TBM").str.contains("Blair"))
+        .then(pl.lit(TARYN_BLAIR_ID))
+        .otherwise(pl.col("TBMID"))
+        .alias("TBMID")
+    )
+
+
+def apply_goal_overrides(
+    adjusted: pl.DataFrame,
+    state: PipelineState,
+) -> pl.DataFrame:
+    """Apply date-gated 2026S2 goal adjustment tables."""
+    # Laguna Beach collapsed effective 9/1/2026
+    if state.roster_date >= date(2026, 9, 1) and state.has_source(
+        "GoalsAdjustedBrandMonth_LagunaBeachCollapsed"
+    ):
+        adjusted = adjusted.update(
+            other=state.source("GoalsAdjustedBrandMonth_LagunaBeachCollapsed").rename(
+                {"Goals": "Goal"}
+            ),
+            left_on=["TerritoryID", "RepType", "Brand", "Month", "DataPeriod"],
+            right_on=["TerritoryID", "Business Unit", "Product", "Month", "DataPeriod"],
+            how="left",
+        )
+
+    # Goal updates taking effect starting November 2026
+    if state.roster_date >= date(2026, 11, 1):
+        if state.has_source("GoalsAdjustedBrandMonth_October_20261119"):
+            adjusted = adjusted.update(
+                other=state.source("GoalsAdjustedBrandMonth_October_20261119").rename(
+                    {"Goals": "Goal"}
+                ),
+                left_on=["TerritoryID", "RepType", "Brand", "Month", "DataPeriod"],
+                right_on=[
+                    "TerritoryID",
+                    "BusinessUnit",
+                    "Product",
+                    "Month",
+                    "PlanPeriod",
+                ],
+                how="left",
+            )
+
+        for table_name in (
+            "GoalsAdjustedBrandMonth_PatrickEvans_20261119",
+            "GoalsAdjustedBrandMonth_WendyForsti_20261119",
+        ):
+            if state.has_source(table_name):
+                patch = (
+                    state.source(table_name)
+                    .with_columns(pl.col("Month").str.to_date("%Y-%m-%d"))
+                    .rename({"Goals": "Goal"})
+                )
+                adjusted = adjusted.update(
+                    other=patch,
+                    left_on=["TerritoryID", "RepType", "Brand", "Month", "DataPeriod"],
+                    right_on=[
+                        "TerritoryID",
+                        "Business Unit",
+                        "Product",
+                        "Month",
+                        "DataPeriod",
+                    ],
+                    how="left",
+                )
+
+    return adjusted
+
+
+def apply_sales_overrides(
+    adjusted: pl.DataFrame,
+    state: PipelineState,
+) -> pl.DataFrame:
+    """Apply period-specific 2026S2 sales adjustment tables."""
+    if (
+        state.data_period == "2026S2"
+        and state.sales_through >= date(2026, 10, 1)
+        and state.has_source("IC_SalesAdjustments_October_2026_11_20")
+    ):
+        oct_adj = (
+            state.source("IC_SalesAdjustments_October_2026_11_20")
+            .with_columns(
+                pl.lit("adjustment-")
+                .add(pl.col("TerritoryID"))
+                .add("-")
+                .add(pl.col("Product"))
+                .add("-")
+                .add(pl.col("Adjustments").cast(str))
+                .add("-")
+                .add(pl.col("Year-Mo"))
+                .alias("UniqueKey"),
+                pl.lit("PDS").alias("RepType"),
+                pl.col("Year-Mo").str.to_date("%Y-%m").alias("Credit_Date"),
+                pl.lit(state.sales_date).alias("DataDate"),
+                pl.lit(state.adjustments_date).alias("AdjustmentsDataDate"),
+                pl.lit(state.data_period).alias("DataPeriod"),
+            )
+            .rename({"Adjustments": "Net_Value", "Product": "BrandName"})
+            .select(
+                "UniqueKey",
+                "TerritoryID",
+                "RepType",
+                "Credit_Date",
+                "Net_Value",
+                "BrandName",
+                "DataDate",
+                "AdjustmentsDataDate",
+                "DataPeriod",
+            )
+        )
+        adjusted = pl.concat([adjusted, oct_adj], how="diagonal")
+
+    return adjusted
+
+
+def apply_loa_overrides(
+    loas: pl.DataFrame,
+    data_period: str,
+    plan_period_start: date,
+    plan_period_end: date,
+) -> pl.DataFrame:
+    """Filter and patch active 2026S2+ LOA records."""
+    # Ensure TMID is string for consistent matching
+    loas = loas.with_columns(pl.col("TMID").cast(str))
+
+    # Filter to LOAs overlapping plan period (plus Joy McArthur exception in 2026S2)
+    loas = loas.filter(
+        (pl.col("LOA End").fill_null(plan_period_end) >= plan_period_start)
+        | (
+            (pl.lit(data_period) == "2026S2")
+            & (pl.col("TMID") == JOY_MCARTHUR_ID)
+            & (pl.col("LOA End") == date(2026, 6, 30))
+        )
+    )
+
+    if data_period == "2026S2":
+        loas = loas.with_columns(
+            pl.when(pl.col("TMID") == JOY_MCARTHUR_ID)
+            .then(pl.lit(date(2026, 6, 30)))
+            .when(pl.col("TMID") == BRANDON_BIXLER_ID)
+            .then(pl.lit(date(2026, 10, 19)))
+            .otherwise(pl.col("LOA End"))
+            .alias("LOA End")
+        )
+
+    if data_period in ("2026S2", "2027S1"):
+        # Jennifer Bailly: 2026-08-06 to 2026-09-29
+        if loas.filter(pl.col("TMID") == JENNIFER_BAILLY_ID).height == 0:
+            jb_row = pl.DataFrame(
+                {
+                    "Territory ID": ["LU2020100"],
+                    "TM Name": ["Jennifer Bailly"],
+                    "TMID": [JENNIFER_BAILLY_ID],
+                    "LOA Start": [date(2026, 8, 6)],
+                    "LOA End": [date(2026, 9, 29)],
+                    "LOA Stipend Eligible": ["N"],
+                    "LastEdited": [date.today()],
+                }
+            )
+            loas = pl.concat([loas, jb_row], how="diagonal_relaxed")
+        else:
+            loas = loas.with_columns(
+                pl.when(
+                    (pl.col("TMID") == JENNIFER_BAILLY_ID)
+                    & (pl.col("LOA Start") == date(2026, 8, 6))
+                )
+                .then(pl.lit(date(2026, 9, 29)))
+                .otherwise(pl.col("LOA End"))
+                .alias("LOA End")
+            )
+
+        # Alex Shayler: started 2026-10-27, open-ended
+        if loas.filter(pl.col("TMID") == ALEX_SHAYLER_ID).height == 0:
+            as_row = pl.DataFrame(
+                {
+                    "Territory ID": ["LU2010209"],
+                    "TM Name": ["Alex Shayler"],
+                    "TMID": [ALEX_SHAYLER_ID],
+                    "LOA Start": [date(2026, 10, 27)],
+                    "LOA End": [None],
+                    "LOA Stipend Eligible": ["N"],
+                    "LastEdited": [date.today()],
+                },
+                schema_overrides={"LOA End": pl.Date},
+            )
+            loas = pl.concat([loas, as_row], how="diagonal_relaxed")
+
+    return loas
+
+
+def apply_transfer_overrides(
+    transfers: pl.DataFrame,
+    data_period: str,
+) -> pl.DataFrame:
+    """Apply active 2026S2+ transfer overrides (after PeriodTransferDate is computed)."""
+    transfers = transfers.with_columns(pl.col("EmpID").cast(str))
+
+    # Kathy Habert effective transfer date 2026-07-01
+    transfers = transfers.with_columns(
+        pl.when(pl.col("EmpID") == KATHY_HABERT_ID)
+        .then(pl.lit(date(2026, 7, 1)))
+        .otherwise(pl.col("PeriodTransferDate"))
+        .alias("PeriodTransferDate")
+    )
+
+    # Madison Wojtkowiak transfer from ISS to Injectables on 2026-11-02
+    if (
+        data_period == "2026S2"
+        and transfers.filter(pl.col("EmpID") == MADISON_WOJTKOWIAK_ID).height == 0
+    ):
+        mw_row = pl.DataFrame(
+            {
+                "Old Territory ID": [None],
+                "New Territory ID": ["LU1010103"],
+                "Name": ["Madison Wojtkowiak"],
+                "EmpID": [MADISON_WOJTKOWIAK_ID],
+                "Transfer Date": [date(2026, 11, 2)],
+                "Action": ["Transfer from ISS to Injectables role"],
+                "DataPeriod": ["2026S2"],
+                "Processed": ["Y"],
+                "LastEdited": [date(2026, 11, 23)],
+                "PeriodTransferDate": [date(2026, 11, 2)],
+            },
+            schema_overrides={"Old Territory ID": pl.String},
+        )
+        transfers = pl.concat([transfers, mw_row], how="diagonal_relaxed")
+
+    return transfers

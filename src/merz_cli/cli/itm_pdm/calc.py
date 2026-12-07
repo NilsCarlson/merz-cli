@@ -73,7 +73,7 @@ def ensure_cache_sources(sources: dict, args: argparse.Namespace) -> None:
 
         logger.info("Caching missing source table %s", s.table_name)
         print(f"\n\tSource table not cached ::: {s.table_name} ::: Caching...")
-        df = load_source_table(s.table_name, args.ctx.db_read_uri())
+        df = load_source_table(s.table_name, args.ctx.db_read_uri(), query=s.query)
         update_cache(s.table_name, df, cache_dir=cache_dir)
         print(f"\tCached source table ::: {s.table_name}")
 
