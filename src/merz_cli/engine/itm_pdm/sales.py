@@ -6,10 +6,16 @@ from .state import PipelineState
 
 def adjusted_sales(state: PipelineState) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Combine historical product sales with adjustments and map hybrid territories."""
+    raw_adj = state.source("IC_SalesAdjustments")
+    if "DataDate" not in raw_adj.columns:
+        raw_adj = raw_adj.with_columns(pl.lit(state.adjustments_date).alias("DataDate"))
+    if raw_adj.schema.get("DateOfAdjustment") == pl.String:
+        raw_adj = raw_adj.with_columns(
+            pl.col("DateOfAdjustment").str.to_date("%Y-%m-%d")
+        )
+
     adjustments = (
-        state.source("IC_SalesAdjustments")
-        .with_columns(pl.col("DateOfAdjustment").str.to_date("%Y-%m-%d"))
-        .filter(
+        raw_adj.filter(
             (pl.col("DataDate") == state.adjustments_date)
             & (pl.col("DateOfAdjustment") <= state.sales_through)
         )
@@ -46,6 +52,8 @@ def adjusted_sales(state: PipelineState) -> tuple[pl.DataFrame, pl.DataFrame]:
     )
 
     sales = state.source("HistoricalProductSales")
+    if "DataDate" not in sales.columns:
+        sales = sales.with_columns(pl.lit(state.sales_date).alias("DataDate"))
 
     # Apply Belotero / Brand To Use mapping when Brand To Use column is present
     if "Brand To Use" in sales.columns:

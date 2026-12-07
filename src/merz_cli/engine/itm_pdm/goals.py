@@ -1,16 +1,23 @@
 import polars as pl
 
-from .overrides import apply_goal_overrides
+from .overrides import apply_goal_overrides, filter_goal_adjustments_for_period
 from .state import PipelineState
 
 
 def adjusted_goals(state: PipelineState) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Apply goal adjustments and hybrid territory rollup for the active period."""
+    goal_adj = filter_goal_adjustments_for_period(
+        state.source("GoalsAdjustedBrandMonth").filter(
+            pl.col("DataPeriod") == pl.lit(state.data_period)
+        ),
+        state,
+    )
+
     adjusted = (
         state.source("GoalsMonth")
         .filter(pl.col("DataPeriod") == pl.lit(state.data_period))
         .update(
-            other=state.source("GoalsAdjustedBrandMonth").rename({"Goals": "Goal"}),
+            other=goal_adj.rename({"Goals": "Goal"}),
             left_on=["TerritoryID", "RepType", "Brand", "Month", "DataPeriod"],
             right_on=["TerritoryID", "Business Unit", "Product", "Month", "DataPeriod"],
             how="left",

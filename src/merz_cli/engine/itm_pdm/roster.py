@@ -6,6 +6,7 @@ from .overrides import (
     CHRIS_VANDYK_ID,
     apply_roster_overrides,
     apply_territory_id_overrides,
+    filter_roster_terminations,
 )
 from .state import PipelineState
 
@@ -17,9 +18,14 @@ def processed_roster(
     h = state.config.hierarchy
     sales_forces = [x.value for x in state.config.sales_forces]
 
+    raw_roster = state.source("SalesRoster")
+    if "DataDate" not in raw_roster.columns:
+        raw_roster = raw_roster.with_columns(
+            pl.lit(state.roster_date).alias("DataDate")
+        )
+
     roster = (
-        state.source("SalesRoster")
-        .filter(pl.col("DataDate") == state.roster_date)
+        raw_roster.filter(pl.col("DataDate") == state.roster_date)
         .select(
             "DataDate",
             "TerritoryID",
@@ -158,7 +164,9 @@ def processed_roster(
     combined = pl.concat([nation, areas, regions, territories], how="vertical")
 
     # Null out terminated employees and mark vacant territories
-    terminations = state.source("Terminations").select(
+    terminations = filter_roster_terminations(
+        state.source("Terminations"), state
+    ).select(
         pl.col("EmpID").cast(str),
         pl.lit(None).cast(pl.String).alias("FullName"),
         pl.lit(None).cast(pl.String).alias("EE ID"),

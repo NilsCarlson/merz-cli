@@ -85,40 +85,42 @@ def apply_territory_id_overrides(territories: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def apply_goal_overrides(
-    adjusted: pl.DataFrame,
+def filter_roster_terminations(
+    terminations: pl.DataFrame,
     state: PipelineState,
 ) -> pl.DataFrame:
-    """Apply date-gated 2026S2 goal adjustment tables."""
-    # Laguna Beach collapsed effective 9/1/2026
-    if state.roster_date >= date(2026, 9, 1) and state.has_source(
-        "GoalsAdjustedBrandMonth_LagunaBeachCollapsed"
-    ):
-        adjusted = adjusted.update(
-            other=state.source("GoalsAdjustedBrandMonth_LagunaBeachCollapsed").rename(
-                {"Goals": "Goal"}
-            ),
-            left_on=["TerritoryID", "RepType", "Brand", "Month", "DataPeriod"],
-            right_on=["TerritoryID", "Business Unit", "Product", "Month", "DataPeriod"],
-            how="left",
-        )
+    """Filter Terminations to those effective on or before roster_date.
 
-    # Goal updates taking effect starting November 2026
-    if state.roster_date >= date(2026, 11, 1):
+    Reps terminated after roster_date remain on the roster with their name/EE ID
+    (and have their pay zeroed out in eligibility_payout unless overridden).
+    """
+    terms = terminations.with_columns(pl.col("EmpID").cast(str))
+    if "DataPeriod" in terms.columns:
+        terms = terms.filter(pl.col("DataPeriod") == state.data_period)
+    if "Term Date" in terms.columns:
+        terms = terms.filter(pl.col("Term Date") <= state.roster_date)
+
+    return terms
+
+
+def filter_goal_adjustments_for_period(
+    goal_adj: pl.DataFrame,
+    state: PipelineState,
+) -> pl.DataFrame:
+    """Exclude November-effective adjustments when running pre-November 2026S2 rosters."""
+    if state.data_period == "2026S2" and state.roster_date < date(2026, 11, 1):
         if state.has_source("GoalsAdjustedBrandMonth_October_20261119"):
-            adjusted = adjusted.update(
-                other=state.source("GoalsAdjustedBrandMonth_October_20261119").rename(
-                    {"Goals": "Goal"}
-                ),
-                left_on=["TerritoryID", "RepType", "Brand", "Month", "DataPeriod"],
-                right_on=[
-                    "TerritoryID",
-                    "BusinessUnit",
-                    "Product",
-                    "Month",
-                    "PlanPeriod",
-                ],
-                how="left",
+            oct_excl = state.source("GoalsAdjustedBrandMonth_October_20261119").select(
+                "TerritoryID",
+                pl.col("BusinessUnit").alias("Business Unit"),
+                "Product",
+                "Month",
+                pl.col("PlanPeriod").alias("DataPeriod"),
+            )
+            goal_adj = goal_adj.join(
+                oct_excl,
+                on=["TerritoryID", "Business Unit", "Product", "Month", "DataPeriod"],
+                how="anti",
             )
 
         for table_name in (
@@ -126,23 +128,54 @@ def apply_goal_overrides(
             "GoalsAdjustedBrandMonth_WendyForsti_20261119",
         ):
             if state.has_source(table_name):
-                patch = (
-                    state.source(table_name)
-                    .with_columns(pl.col("Month").str.to_date("%Y-%m-%d"))
-                    .rename({"Goals": "Goal"})
+                excl = state.source(table_name)
+                if excl.schema.get("Month") == pl.String:
+                    excl = excl.with_columns(pl.col("Month").str.to_date("%Y-%m-%d"))
+                excl = excl.select(
+                    "TerritoryID",
+                    "Business Unit",
+                    "Product",
+                    "Month",
+                    "DataPeriod",
                 )
-                adjusted = adjusted.update(
-                    other=patch,
-                    left_on=["TerritoryID", "RepType", "Brand", "Month", "DataPeriod"],
-                    right_on=[
+                goal_adj = goal_adj.join(
+                    excl,
+                    on=[
                         "TerritoryID",
                         "Business Unit",
                         "Product",
                         "Month",
                         "DataPeriod",
                     ],
-                    how="left",
+                    how="anti",
                 )
+
+    return goal_adj
+
+
+def apply_goal_overrides(
+    adjusted: pl.DataFrame,
+    state: PipelineState,
+) -> pl.DataFrame:
+    """Apply date-gated 2026S2 goal adjustment tables."""
+    # Laguna Beach collapsed effective 8/31/2026
+    if state.roster_date >= LAGUNA_BEACH_COLLAPSE_DATE:
+        adjusted = adjusted.filter(pl.col("TerritoryID") != LAGUNA_BEACH_TERRITORY)
+        if state.has_source("GoalsAdjustedBrandMonth_LagunaBeachCollapsed"):
+            adjusted = adjusted.update(
+                other=state.source(
+                    "GoalsAdjustedBrandMonth_LagunaBeachCollapsed"
+                ).rename({"Goals": "Goal"}),
+                left_on=["TerritoryID", "RepType", "Brand", "Month", "DataPeriod"],
+                right_on=[
+                    "TerritoryID",
+                    "Business Unit",
+                    "Product",
+                    "Month",
+                    "DataPeriod",
+                ],
+                how="left",
+            )
 
     return adjusted
 
