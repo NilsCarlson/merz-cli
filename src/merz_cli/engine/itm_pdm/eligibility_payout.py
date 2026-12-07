@@ -1,11 +1,8 @@
-from datetime import date, timedelta
-
 import polars as pl
 
 from .overrides import (
-    ABIGAIL_LAMB_ID,
-    LARRY_WOODWARD_ID,
-    PEYTON_LECOMPTE_ID,
+    filter_payout_terminations,
+    is_first_workday_hire_draw_eligible,
 )
 from .rollup import (
     rollup_regions_to_areas,
@@ -86,17 +83,7 @@ def calculate_eligibility_draw_payout(state: PipelineState) -> pl.DataFrame:
     draw_elig = (
         with_loa.join(nh_lookup, on="EE ID", how="left")
         .with_columns(
-            pl.when(
-                (pl.col("EE ID") == PEYTON_LECOMPTE_ID)
-                & (pl.col("HireDate") == date(2026, 8, 3))
-                & (pl.col("DrawMonth") >= date(2026, 8, 1))
-            )
-            .then(1.0)
-            .when(
-                (pl.col("EE ID") == ABIGAIL_LAMB_ID)
-                & (pl.col("HireDate") == date(2026, 7, 7))
-                & (pl.col("DrawMonth") >= date(2026, 7, 1))
-            )
+            pl.when(is_first_workday_hire_draw_eligible())
             .then(1.0)
             .when(
                 (pl.col("Hierarchy") == h.territory)
@@ -234,12 +221,7 @@ def calculate_eligibility_draw_payout(state: PipelineState) -> pl.DataFrame:
     )
 
     # Zero terminated employees where Term Date > DrawMonth
-    terms = state.source("Terminations").with_columns(pl.col("EmpID").cast(str))
-    if "DataPeriod" in terms.columns:
-        terms = terms.filter(pl.col("DataPeriod") == state.data_period)
-    if state.roster_date == date(2026, 10, 31) and state.data_period == "2026S2":
-        terms = terms.filter(pl.col("EmpID") != LARRY_WOODWARD_ID)
-
+    terms = filter_payout_terminations(state.source("Terminations"), state)
     term_lookup = terms.select(
         pl.col("EmpID").alias("EE ID"),
         pl.col("Term Date"),
@@ -418,7 +400,6 @@ def calculate_eligibility_curve_payout(
         sum_cols=["Sales", "Goal"],
         avg_mult_cols=["TargetPay", "Payout"],
         region_multiplier=cfg.region_pay_multiplier,
-        shared_territories=(),
         attainment_pair=("Sales", "Goal", None),
         round_avg_mult=2,
     ).with_columns(pl.lit(h.region).alias("Hierarchy"))
@@ -446,7 +427,6 @@ def calculate_eligibility_curve_payout(
             sum_cols=["Sales", "Goal"],
             avg_mult_cols=["TargetPay", "LOAPayout"],
             region_multiplier=cfg.region_pay_multiplier,
-            shared_territories=(),
             attainment_pair=("Sales", "Goal", None),
             round_avg_mult=2,
         )
@@ -553,6 +533,22 @@ def calculate_eligibility_curve_payout(
             .otherwise(pl.col("LandPayout") * pl.col("Eligibility"))
             .alias("Payout"),
             pl.lit(state.sales_date).alias("SalesDataDate"),
+        )
+    )
+
+    # Zero curve payout for active-period terminations (reps termed after roster_date)
+    curve_terms = filter_payout_terminations(state.source("Terminations"), state).select(
+        pl.col("EmpID").alias("EE ID"),
+        pl.lit(True).alias("_is_termed"),
+    ).unique(subset=["EE ID"])
+
+    curve_transfers_sep = (
+        curve_transfers_sep.join(curve_terms, on="EE ID", how="left")
+        .with_columns(
+            pl.when(pl.col("_is_termed").fill_null(False))
+            .then(0.0)
+            .otherwise(pl.col("Payout"))
+            .alias("Payout")
         )
         .select(
             "DataPeriod",

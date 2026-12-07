@@ -156,7 +156,6 @@ def calculate_draw_payout(state: PipelineState) -> pl.DataFrame:
             sum_cols=["CumulativeSales", "Goal"],
             avg_mult_cols=["DrawPay", "BonusPay"],
             region_multiplier=cfg.region_pay_multiplier,
-            shared_territories=cfg.shared_territories,
             attainment_pair=("CumulativeSales", "Goal", 3),
         )
         .join(manager_rep_type, on="TerritoryID", how="left")

@@ -204,16 +204,24 @@ def calculate_curve_payout(state: PipelineState) -> pl.DataFrame:
         )
     )
 
+    # Expand territory_curve to active roster rows so shared territories (e.g. LU1030410)
+    # have 2 rows for Region AVG weighting, while rollup takes max(Sales/Goal) per territory.
+    terr_roster_rows = roster.filter(pl.col("Hierarchy") == h.territory).select(
+        "TerritoryID", "EE ID"
+    )
+    territory_curve_for_region = terr_roster_rows.join(
+        territory_curve, on="TerritoryID", how="inner"
+    )
+
     # Region Curve Payout
     region_curve = (
         rollup_territories_to_regions(
-            territory_curve,
+            territory_curve_for_region,
             group_by=["RepType"],
             sum_cols=["Sales", "Goal"],
             avg_plain_cols=["RawPayPercent", "PayPercent"],
             avg_mult_cols=["TargetPay", "MultiplierPayout", "Payout"],
             region_multiplier=cfg.region_pay_multiplier,
-            shared_territories=cfg.shared_territories,
             attainment_pair=("Sales", "Goal", None),
             round_avg_mult=2,
         )

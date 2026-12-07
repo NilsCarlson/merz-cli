@@ -17,21 +17,6 @@ def region_to_default_area_id(col: str = "TerritoryID") -> pl.Expr:
     return pl.col(col).str.slice(0, 5) + pl.lit("0000")
 
 
-def halve_shared_expr(
-    col: str,
-    shared_territories: Sequence[str],
-    territory_col: str = "TerritoryID",
-) -> pl.Expr:
-    """Halve values on shared/mirrored territories (e.g. LU1030410) before summing."""
-    if not shared_territories:
-        return pl.col(col)
-    return (
-        pl.when(pl.col(territory_col).is_in(list(shared_territories)))
-        .then(pl.col(col) / 2.0)
-        .otherwise(pl.col(col))
-    )
-
-
 def map_regions_to_areas(
     df: pl.DataFrame,
     rd_to_ad: pl.DataFrame,
@@ -91,40 +76,59 @@ def rollup_territories_to_regions(
     avg_mult_cols: Sequence[str],
     avg_plain_cols: Sequence[str] = (),
     region_multiplier: float = 1.42,
-    shared_territories: Sequence[str] = ("LU1030410",),
     territory_col: str = "TerritoryID",
     attainment_pair: tuple[str, str, int | None] | None = None,
     round_avg_mult: int | None = None,
 ) -> pl.DataFrame:
     """Roll territory-level metrics up to Region level.
 
-    - `sum_cols`: summed after halving `shared_territories`.
-    - `avg_mult_cols`: averaged across territories and multiplied by `region_multiplier`.
-    - `avg_plain_cols`: averaged without multiplier.
+    - `sum_cols`: collapsed via `max()` per `(territory_col, *group_by)` first so
+      shared territories (e.g. LU1030410 with 2 reps) are counted once at 1.0x,
+      then summed to Region.
+    - `avg_mult_cols`: averaged across all rep rows in the region and multiplied
+      by `region_multiplier`.
+    - `avg_plain_cols`: averaged across all rep rows without multiplier.
     - `attainment_pair`: optional `(sales_col, goal_col, round_digits)` to compute Attainment.
     """
     with_region = df.with_columns(
         territory_to_region_id(territory_col).alias("_RegionID")
     )
+    region_keys = ["_RegionID", *group_by]
 
-    aggs: list[pl.Expr] = []
-    for col in sum_cols:
-        aggs.append(
-            halve_shared_expr(col, shared_territories, territory_col).sum().alias(col)
+    # Sum columns: take max per territory first so shared territories are never double-counted
+    sum_df: pl.DataFrame | None = None
+    if sum_cols:
+        per_terr = with_region.group_by(["_RegionID", territory_col, *group_by]).agg(
+            [pl.col(c).max().alias(c) for c in sum_cols]
         )
+        sum_df = per_terr.group_by(region_keys).agg(
+            [pl.col(c).sum().alias(c) for c in sum_cols]
+        )
+
+    # Avg columns: average across all rep rows in the region
+    avg_aggs: list[pl.Expr] = []
     for col in avg_plain_cols:
-        aggs.append(pl.col(col).cast(pl.Float64).mean().alias(col))
+        avg_aggs.append(pl.col(col).cast(pl.Float64).mean().alias(col))
     for col in avg_mult_cols:
         expr = pl.col(col).cast(pl.Float64).mean() * region_multiplier
         if round_avg_mult is not None:
             expr = expr.round(round_avg_mult)
-        aggs.append(expr.alias(col))
+        avg_aggs.append(expr.alias(col))
 
-    result = (
-        with_region.group_by(["_RegionID", *group_by])
-        .agg(aggs)
-        .rename({"_RegionID": territory_col})
-    )
+    avg_df: pl.DataFrame | None = None
+    if avg_aggs:
+        avg_df = with_region.group_by(region_keys).agg(avg_aggs)
+
+    if sum_df is not None and avg_df is not None:
+        result = sum_df.join(avg_df, on=region_keys, how="inner")
+    elif sum_df is not None:
+        result = sum_df
+    elif avg_df is not None:
+        result = avg_df
+    else:
+        result = with_region.select(region_keys).unique()
+
+    result = result.rename({"_RegionID": territory_col})
 
     if attainment_pair is not None:
         sales_col, goal_col, digits = attainment_pair

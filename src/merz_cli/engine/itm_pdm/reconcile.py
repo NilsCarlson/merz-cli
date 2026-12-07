@@ -154,6 +154,36 @@ DEFAULT_RECONCILE_SPECS: dict[str, dict] = {
         },
         "where": "DataPeriod = '{dp}' AND DataDate = '{sd}' AND RosterDataDate = '{rd}'",
     },
+    "ValidConsistency": {
+        "keys": ["TerritoryID", "EE ID"],
+        "cols": {
+            "Attainment": 0.001,
+            "Multiplier": 0.001,
+        },
+        "where": "DataPeriod = '{dp}' AND DataDate = '{sd}' AND RosterDataDate = '{rd}'",
+    },
+    "ValidPresidentsClub": {
+        "keys": ["TerritoryID", "EE ID"],
+        "cols": {
+            "Eligibility": 0.0,
+            "Volume": 0.01,
+            "Goal": 0.01,
+            "Attainment": 0.001,
+            "VolumeRank": 0.0,
+            "AttainmentRank": 0.0,
+            "Score": 0.05,
+            "Rank": 0.0,
+            "Qualify": 0.0,
+        },
+        "where": "DataPeriod = '{dp}' AND DataDate = '{sd}' AND RosterDataDate = '{rd}'",
+    },
+    "ValidInlinePromotion": {
+        "keys": ["TerritoryID", "EE ID"],
+        "cols": {
+            "Points": 0.0,
+        },
+        "where": "DataPeriod = '{dp}' AND DataDate = '{sd}' AND RosterDataDate = '{rd}'",
+    },
 }
 
 

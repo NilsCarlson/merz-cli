@@ -103,6 +103,110 @@ def filter_roster_terminations(
     return terms
 
 
+def filter_payout_terminations(
+    terminations: pl.DataFrame,
+    state: PipelineState,
+) -> pl.DataFrame:
+    """Filter Terminations for payout zeroing, applying active 2026S2+ exceptions."""
+    terms = terminations.with_columns(pl.col("EmpID").cast(str))
+    if "DataPeriod" in terms.columns:
+        terms = terms.filter(pl.col("DataPeriod") == state.data_period)
+
+    # Larry Woodward termed 2026-11-17 (late); keep paid for October 2026 payout
+    if state.data_period == "2026S2" and state.roster_date == date(2026, 10, 31):
+        terms = terms.filter(pl.col("EmpID") != LARRY_WOODWARD_ID)
+
+    return terms
+
+
+def is_first_workday_hire_draw_eligible() -> pl.Expr:
+    """Condition for new hires whose first workday grants full draw eligibility that month."""
+    cond = pl.lit(False)
+    for ee_id, (actual_hire, _effective_start) in FIRST_WORKDAY_HIRE_OVERRIDES.items():
+        month_start = date(actual_hire.year, actual_hire.month, 1)
+        cond = cond | (
+            (pl.col("EE ID") == ee_id)
+            & (pl.col("HireDate") == actual_hire)
+            & (pl.col("DrawMonth") >= month_start)
+        )
+    return cond
+
+
+def apply_catchup_start_date_overrides(
+    df: pl.DataFrame,
+    data_period: str,
+) -> pl.DataFrame:
+    """Apply first-workday effective start date overrides for 2026S2 catch-up."""
+    if data_period != "2026S2":
+        return df
+    expr = pl.col("StartDate")
+    for ee_id, (_actual_hire, effective_start) in FIRST_WORKDAY_HIRE_OVERRIDES.items():
+        expr = (
+            pl.when(pl.col("EE ID") == ee_id)
+            .then(pl.lit(effective_start))
+            .otherwise(expr)
+        )
+    return df.with_columns(expr.alias("StartDate"))
+
+
+def apply_catchup_potential_overrides(
+    df: pl.DataFrame,
+    data_period: str,
+) -> pl.DataFrame:
+    """Apply Joy McArthur -3000 catch-up adjustment for 2026S2."""
+    if data_period != "2026S2":
+        return df
+    return df.with_columns(
+        (
+            pl.col("PotentialCatchUp")
+            + pl.when(pl.col("EE ID") == JOY_MCARTHUR_ID)
+            .then(-3000.0)
+            .otherwise(0.0)
+        ).alias("PotentialCatchUp")
+    )
+
+
+def apply_catchup_region_overrides(
+    df: pl.DataFrame,
+    data_period: str,
+) -> pl.DataFrame:
+    """Apply 2026S2 territory overrides prior to Region catch-up rollup."""
+    if data_period != "2026S2":
+        return df
+    return df.with_columns(
+        pl.when(
+            (pl.col("TerritoryID") == JOY_MCARTHUR_TERRITORY)
+            & (pl.col("DrawMonth") == date(2026, 8, 1))
+        )
+        .then(pl.max_horizontal(pl.lit(0.0), pl.col("LandCatchUpPay") - 3000.0))
+        .otherwise(pl.col("LandCatchUpPay"))
+        .alias("LandCatchUpPay"),
+        pl.when(
+            (pl.col("TerritoryID") == CINTHYA_FLORES_TERRITORY)
+            & (pl.col("DrawMonth") == date(2026, 9, 1))
+        )
+        .then(pl.col("LandCatchUpPay"))
+        .otherwise(pl.col("CatchUpPay"))
+        .alias("CatchUpPay"),
+    )
+
+
+def apply_pclub_alignment_overrides(
+    rep_alignment: pl.DataFrame,
+    data_period: str,
+) -> pl.DataFrame:
+    """Apply 2026S2+ President's Club effective start date overrides."""
+    if data_period == "2026S2":
+        # Abigail Lamb receives July credit from July 1
+        rep_alignment = rep_alignment.with_columns(
+            pl.when(pl.col("EE ID") == ABIGAIL_LAMB_ID)
+            .then(pl.lit(date(2026, 7, 1)))
+            .otherwise(pl.col("StartDate"))
+            .alias("StartDate")
+        )
+    return rep_alignment
+
+
 def filter_goal_adjustments_for_period(
     goal_adj: pl.DataFrame,
     state: PipelineState,

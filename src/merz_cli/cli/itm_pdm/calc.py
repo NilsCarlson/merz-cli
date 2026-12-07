@@ -88,11 +88,8 @@ def run_calc(args: argparse.Namespace) -> None:
     # load_cached files to db
     db = db_add_sources(get_db(), db_source_tables)
 
-    # get data period
-    data_period = parse_data_period(args.roster_date)
-
     # execute the ic calculation pipeline
-    execute_pipeline(db, args, data_period)
+    execute_pipeline(db, args)
 
 
 def build_calc_parser(

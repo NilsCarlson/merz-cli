@@ -3,11 +3,9 @@ from datetime import date
 import polars as pl
 
 from .overrides import (
-    ABIGAIL_LAMB_ID,
-    CINTHYA_FLORES_TERRITORY,
-    JOY_MCARTHUR_ID,
-    JOY_MCARTHUR_TERRITORY,
-    PEYTON_LECOMPTE_ID,
+    apply_catchup_potential_overrides,
+    apply_catchup_region_overrides,
+    apply_catchup_start_date_overrides,
 )
 from .rollup import rollup_regions_to_areas, rollup_territories_to_regions
 from .state import PipelineState
@@ -104,17 +102,7 @@ def calculate_catchup(state: PipelineState) -> pl.DataFrame:
         )
         .join(active_loas, on="EE ID", how="left")
         .with_columns(
-            pl.when(
-                (pl.lit(state.data_period) == "2026S2")
-                & (pl.col("EE ID") == PEYTON_LECOMPTE_ID)
-            )
-            .then(pl.lit(date(2026, 7, 31)))
-            .when(
-                (pl.lit(state.data_period) == "2026S2")
-                & (pl.col("EE ID") == ABIGAIL_LAMB_ID)
-            )
-            .then(pl.lit(date(2026, 6, 30)))
-            .when(pl.col("_PeriodLOAEnd").is_not_null())
+            pl.when(pl.col("_PeriodLOAEnd").is_not_null())
             .then(
                 pl.when(
                     (pl.col("_PeriodLOAEnd") < max_draw_month)
@@ -126,6 +114,7 @@ def calculate_catchup(state: PipelineState) -> pl.DataFrame:
             .otherwise(pl.col("StartDate"))
             .alias("StartDate")
         )
+        .pipe(apply_catchup_start_date_overrides, state.data_period)
         .with_columns(
             pl.col("StartDate")
             .dt.truncate("1mo")
@@ -145,19 +134,9 @@ def calculate_catchup(state: PipelineState) -> pl.DataFrame:
         .with_columns(
             pl.col("PeriodStartMonth")
             .map_elements(_potential_catchup_for_start_month, return_dtype=pl.Float64)
-            .alias("_base_potential")
+            .alias("PotentialCatchUp")
         )
-        .with_columns(
-            (
-                pl.col("_base_potential")
-                + pl.when(
-                    (pl.col("EE ID") == JOY_MCARTHUR_ID)
-                    & (pl.lit(state.data_period) == "2026S2")
-                )
-                .then(-3000.0)
-                .otherwise(0.0)
-            ).alias("PotentialCatchUp")
-        )
+        .pipe(apply_catchup_potential_overrides, state.data_period)
     )
 
     # Prior paid draws & catch-ups from Paid table
@@ -300,24 +279,7 @@ def calculate_catchup(state: PipelineState) -> pl.DataFrame:
     )
 
     # Apply 2026S2 region rollup overrides before rolling up to Region
-    terr_for_region = terr_catchups.with_columns(
-        pl.when(
-            (pl.lit(state.data_period) == "2026S2")
-            & (pl.col("TerritoryID") == JOY_MCARTHUR_TERRITORY)
-            & (pl.col("DrawMonth") == date(2026, 8, 1))
-        )
-        .then(pl.max_horizontal(pl.lit(0.0), pl.col("LandCatchUpPay") - 3000.0))
-        .otherwise(pl.col("LandCatchUpPay"))
-        .alias("LandCatchUpPay"),
-        pl.when(
-            (pl.lit(state.data_period) == "2026S2")
-            & (pl.col("TerritoryID") == CINTHYA_FLORES_TERRITORY)
-            & (pl.col("DrawMonth") == date(2026, 9, 1))
-        )
-        .then(pl.col("LandCatchUpPay"))
-        .otherwise(pl.col("CatchUpPay"))
-        .alias("CatchUpPay"),
-    )
+    terr_for_region = apply_catchup_region_overrides(terr_catchups, state.data_period)
 
     region_catchups = (
         rollup_territories_to_regions(
@@ -331,7 +293,6 @@ def calculate_catchup(state: PipelineState) -> pl.DataFrame:
                 "CatchUpPay",
             ],
             region_multiplier=cfg.region_pay_multiplier,
-            shared_territories=(),
         )
         .with_columns(
             pl.lit(None).cast(pl.Float64).alias("Attainment"),
