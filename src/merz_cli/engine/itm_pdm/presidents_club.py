@@ -2,9 +2,15 @@ from datetime import date
 
 import polars as pl
 
-from .overrides import apply_pclub_alignment_overrides
+from .overrides import (
+    PCLUB_LOA_EXCLUSIONS,
+    PCLUB_TRANSFER_EXCLUSIONS,
+    apply_pclub_alignment_overrides,
+)
 from .rollup import map_regions_to_areas, territory_to_region_id
 from .state import PipelineState
+
+COMBINE_EFFECTIVE_DATE = date(2026, 11, 30)
 
 
 def _pclub_hire_cutoff(roster_date: date, semester_start: date) -> date:
@@ -21,11 +27,145 @@ def _prev_fy_semester(data_period: str) -> str | None:
     return None
 
 
-def calculate_presidents_club(state: PipelineState) -> pl.DataFrame:
+def _fiscal_context(roster_date: date) -> tuple[date, int, int, date]:
+    """Return (current_month, current_fy, current_fq, fy_start) for a July-June FY."""
+    current_month = date(roster_date.year, roster_date.month, 1)
+    current_fy = roster_date.year + 1 if roster_date.month >= 7 else roster_date.year
+    current_fq = ((roster_date.month + 5) % 12) // 3 + 1
+    fy_start = date(roster_date.year if roster_date.month >= 7 else roster_date.year - 1, 7, 1)
+    return current_month, current_fy, current_fq, fy_start
+
+
+def _load_capital_ytd_sales_by_region(
+    state: PipelineState,
+    current_month: date,
+    fy_start: date,
+) -> pl.DataFrame:
+    """Sum YTD [Merz Revenue] by Region from CAPITAL_Sales for PayoutMonth == current_month."""
+    empty = pl.DataFrame(schema={"RegionID": pl.String, "CapitalSales": pl.Float64})
+    if not state.has_source("CAPITAL_Sales"):
+        return empty
+    cs = state.source("CAPITAL_Sales")
+    if cs.height == 0:
+        return empty
+
+    pm_col = (
+        pl.col("PayoutMonth").cast(pl.Date)
+        if cs.schema["PayoutMonth"] != pl.String
+        else pl.col("PayoutMonth").str.to_date("%Y-%m-%d")
+    )
+    ym_date = (
+        pl.col("Year-Mo").cast(pl.String).str.strip_chars() + pl.lit("-01")
+    ).str.to_date("%Y-%m-%d", strict=False)
+
+    return (
+        cs.with_columns(pm_col.alias("_pm"), ym_date.alias("_ym_date"))
+        .filter(
+            (pl.col("_pm") == current_month)
+            & pl.col("Emp ID").is_not_null()
+            & pl.col("_ym_date").is_not_null()
+            & (pl.col("_ym_date") >= fy_start)
+            & (pl.col("_ym_date") <= state.roster_date)
+        )
+        .group_by(pl.col("Region").cast(pl.String).str.strip_chars().alias("RegionID"))
+        .agg(
+            pl.col("Merz Revenue")
+            .cast(pl.Float64)
+            .fill_null(0.0)
+            .sum()
+            .round(2)
+            .alias("CapitalSales")
+        )
+    )
+
+
+def _load_capital_ytd_goals_by_region(
+    state: PipelineState,
+    current_fy: int,
+    current_fq: int,
+) -> pl.DataFrame:
+    """Sum quarterly Capital RD goals where FiscalYear == current_fy and FiscalQuarter <= current_fq."""
+    empty = pl.DataFrame(schema={"RegionID": pl.String, "CapitalGoal": pl.Float64})
+    if not state.has_source("CAPITAL_PClubGoals"):
+        return empty
+    cg = state.source("CAPITAL_PClubGoals")
+    if cg.height == 0:
+        return empty
+    return (
+        cg.filter(
+            (pl.col("FiscalYear").cast(pl.Int64) == current_fy)
+            & (pl.col("FiscalQuarter").cast(pl.Int64) <= current_fq)
+        )
+        .group_by(pl.col("RegionID").cast(pl.String).str.strip_chars().alias("RegionID"))
+        .agg(pl.col("Goal").cast(pl.Float64).sum().alias("CapitalGoal"))
+    )
+
+
+def _has_capital_data(state: PipelineState, current_month: date) -> bool:
+    if not state.has_source("CAPITAL_Sales"):
+        return False
+    cs = state.source("CAPITAL_Sales")
+    if cs.height == 0:
+        return False
+    pm_col = (
+        pl.col("PayoutMonth").cast(pl.Date)
+        if cs.schema["PayoutMonth"] != pl.String
+        else pl.col("PayoutMonth").str.to_date("%Y-%m-%d")
+    )
+    return cs.filter(pm_col == current_month).height > 0
+
+
+def _has_tom_data(state: PipelineState, current_month: date) -> bool:
+    if not state.has_source("PresidentsClubManualPerformance"):
+        return False
+    mp = state.source("PresidentsClubManualPerformance")
+    if mp.height == 0:
+        return False
+    pm_col = (
+        pl.col("PayoutMonth").cast(pl.Date)
+        if mp.schema["PayoutMonth"] != pl.String
+        else pl.col("PayoutMonth").str.to_date("%Y-%m-%d")
+    )
+    return (
+        mp.filter(
+            (pm_col == current_month)
+            & (pl.col("TerritoryID").cast(pl.String).str.strip_chars() == "LU3000000")
+        ).height
+        > 0
+    )
+
+
+def calculate_presidents_club(
+    state: PipelineState,
+    *,
+    combine_capital: bool | None = None,
+    combine_ad: bool | None = None,
+) -> pl.DataFrame:
     """Calculate YTD President's Club sales, goals, attainment, eligibility, and ranks."""
     h = state.config.hierarchy
     cfg = state.config.itm_pdm
     pclub_hire_cutoff = _pclub_hire_cutoff(state.roster_date, state.semester_start)
+    current_month, current_fy, current_fq, fy_start = _fiscal_context(state.roster_date)
+
+    use_combine_capital = (
+        state.roster_date >= COMBINE_EFFECTIVE_DATE
+        if combine_capital is None
+        else combine_capital
+    )
+    use_combine_ad = (
+        state.roster_date >= COMBINE_EFFECTIVE_DATE
+        if combine_ad is None
+        else combine_ad
+    )
+
+    has_capital_data = (
+        _has_capital_data(state, current_month)
+        if (use_combine_capital or use_combine_ad)
+        else False
+    )
+    has_tom_data = (
+        _has_tom_data(state, current_month) if use_combine_ad else False
+    )
 
     roster = state.get("ValidReportRoster")
     new_hires = state.get("ValidNewHire")
@@ -308,10 +448,219 @@ def calculate_presidents_club(state: PipelineState) -> pl.DataFrame:
         .alias("Attainment")
     )
 
+    # 5b. Phase 1 & Phase 2: Capital RDs, Carla's Capital AD add-on, and Tom Maxwell
+    cap_sales_by_reg = (
+        _load_capital_ytd_sales_by_region(state, current_month, fy_start)
+        if has_capital_data
+        else pl.DataFrame(schema={"RegionID": pl.String, "CapitalSales": pl.Float64})
+    )
+    cap_goals_by_reg = (
+        _load_capital_ytd_goals_by_region(state, current_fy, current_fq)
+        if (use_combine_capital or use_combine_ad)
+        else pl.DataFrame(schema={"RegionID": pl.String, "CapitalGoal": pl.Float64})
+    )
+
+    if use_combine_capital and state.has_source("SalesRoster"):
+        sr = state.source("SalesRoster")
+        cap_rd_roster = (
+            sr.filter(
+                (pl.col("BusinessUnit") == "Capital")
+                & pl.col("RegionID").is_not_null()
+                & (pl.col("RegionID").cast(pl.String).str.strip_chars() != "")
+            )
+            .select(
+                pl.col("RegionID").cast(pl.String).str.strip_chars().alias("RegionID"),
+                pl.col("RBMID").cast(pl.String).str.strip_chars().alias("EE ID"),
+            )
+            .unique(subset=["RegionID", "EE ID"])
+        )
+        cap_rd_perf = (
+            cap_rd_roster.join(cap_sales_by_reg, on="RegionID", how="left")
+            .join(cap_goals_by_reg, on="RegionID", how="left")
+            .with_columns(
+                pl.col("CapitalGoal").fill_null(0.0).alias("Goal"),
+                (
+                    pl.col("CapitalSales").fill_null(0.0)
+                    if has_capital_data
+                    else pl.lit(None, dtype=pl.Float64)
+                ).alias("Sales"),
+            )
+            .with_columns(
+                (
+                    pl.when(pl.col("Goal") == 0.0)
+                    .then(0.0)
+                    .otherwise((pl.col("Sales") / pl.col("Goal")).round(3))
+                    if has_capital_data
+                    else pl.lit(None, dtype=pl.Float64)
+                ).alias("Attainment"),
+                pl.lit("Capital").alias("RepType"),
+                pl.lit(h.region).cast(pl.Int64).alias("Hierarchy"),
+            )
+            .select(
+                pl.col("RegionID").alias("TerritoryID"),
+                "EE ID",
+                "RepType",
+                "Hierarchy",
+                "Sales",
+                "Goal",
+                "Attainment",
+            )
+        )
+        ytd_perf = pl.concat(
+            [
+                ytd_perf.with_columns(
+                    pl.col("Hierarchy").cast(pl.Int64),
+                    pl.col("Sales").cast(pl.Float64),
+                    pl.col("Goal").cast(pl.Float64),
+                    pl.col("Attainment").cast(pl.Float64),
+                ),
+                cap_rd_perf,
+            ],
+            how="vertical",
+        )
+
+    if use_combine_ad and state.has_source("SalesRoster"):
+        sr = state.source("SalesRoster")
+        # 1. Carla Dolomont (LU1030000) Capital add-on across Capital regions rolling up to her Division
+        cap_ad_regions = (
+            sr.filter(
+                (pl.col("BusinessUnit") == "Capital")
+                & pl.col("Division").is_not_null()
+                & (pl.col("Division").cast(pl.String).str.strip_chars() != "")
+                & pl.col("RegionID").is_not_null()
+                & (pl.col("RegionID").cast(pl.String).str.strip_chars() != "")
+            )
+            .select(
+                pl.col("Division").cast(pl.String).str.strip_chars().alias("TerritoryID"),
+                pl.col("RegionID").cast(pl.String).str.strip_chars().alias("RegionID"),
+            )
+            .unique()
+        )
+        if cap_ad_regions.height > 0:
+            cap_ad_sales = (
+                cap_ad_regions.join(cap_sales_by_reg, on="RegionID", how="left")
+                .group_by("TerritoryID")
+                .agg(pl.col("CapitalSales").fill_null(0.0).sum().round(2).alias("_cap_ad_sales"))
+            )
+            cap_ad_goals = (
+                cap_ad_regions.join(cap_goals_by_reg, on="RegionID", how="left")
+                .group_by("TerritoryID")
+                .agg(pl.col("CapitalGoal").fill_null(0.0).sum().alias("_cap_ad_goal"))
+            )
+            cap_ad_divs = cap_ad_regions.select("TerritoryID").unique().with_columns(
+                pl.lit(True).alias("_is_cap_ad")
+            )
+            is_target_ad = pl.col("_is_cap_ad").fill_null(False) & (pl.col("Hierarchy") == h.area)
+            combined_goal = pl.col("Goal").fill_null(0.0) + pl.col("_cap_ad_goal").fill_null(0.0)
+            combined_sales = (
+                pl.col("Sales").fill_null(0.0) + pl.col("_cap_ad_sales").fill_null(0.0)
+            ).round(2)
+
+            ytd_perf = (
+                ytd_perf.join(cap_ad_divs, on="TerritoryID", how="left")
+                .join(cap_ad_sales, on="TerritoryID", how="left")
+                .join(cap_ad_goals, on="TerritoryID", how="left")
+                .with_columns(
+                    pl.when(is_target_ad)
+                    .then(
+                        combined_sales
+                        if has_capital_data
+                        else pl.lit(None, dtype=pl.Float64)
+                    )
+                    .otherwise(pl.col("Sales"))
+                    .alias("Sales"),
+                    pl.when(is_target_ad)
+                    .then(combined_goal)
+                    .otherwise(pl.col("Goal"))
+                    .alias("Goal"),
+                    pl.when(is_target_ad)
+                    .then(
+                        pl.when(combined_goal == 0.0)
+                        .then(0.0)
+                        .otherwise((combined_sales / combined_goal).round(3))
+                        if has_capital_data
+                        else pl.lit(None, dtype=pl.Float64)
+                    )
+                    .otherwise(pl.col("Attainment"))
+                    .alias("Attainment"),
+                )
+                .drop("_is_cap_ad", "_cap_ad_sales", "_cap_ad_goal")
+            )
+
+        # 2. Tom Maxwell (LU3000000, BusinessUnit = 'CORPORATE ACCOUNTS', RepType = 'CA')
+        tom_roster = (
+            sr.filter(
+                (pl.col("BusinessUnit") == "CORPORATE ACCOUNTS")
+                & (pl.col("Area") == "LU3000000")
+            )
+            .select(
+                pl.col("Area").cast(pl.String).str.strip_chars().alias("TerritoryID"),
+                pl.col("ABMID").cast(pl.String).str.strip_chars().alias("EE ID"),
+            )
+            .unique(subset=["TerritoryID", "EE ID"])
+        )
+        if tom_roster.height > 0:
+            if has_tom_data:
+                mp = state.source("PresidentsClubManualPerformance")
+                pm_col = (
+                    pl.col("PayoutMonth").cast(pl.Date)
+                    if mp.schema["PayoutMonth"] != pl.String
+                    else pl.col("PayoutMonth").str.to_date("%Y-%m-%d")
+                )
+                tom_manual = (
+                    mp.filter(pm_col == current_month)
+                    .select(
+                        pl.col("TerritoryID").cast(pl.String).str.strip_chars(),
+                        pl.col("Volume").cast(pl.Float64).alias("Sales"),
+                        pl.col("Goal").cast(pl.Float64).alias("Goal"),
+                    )
+                    .unique(subset=["TerritoryID"])
+                )
+            else:
+                tom_manual = pl.DataFrame(
+                    schema={"TerritoryID": pl.String, "Sales": pl.Float64, "Goal": pl.Float64}
+                )
+
+            tom_perf = (
+                tom_roster.join(tom_manual, on="TerritoryID", how="left")
+                .with_columns(
+                    pl.when(
+                        pl.lit(not has_tom_data)
+                        | pl.col("Sales").is_null()
+                        | pl.col("Goal").is_null()
+                        | (pl.col("Goal") == 0.0)
+                    )
+                    .then(pl.lit(None, dtype=pl.Float64))
+                    .otherwise((pl.col("Sales") / pl.col("Goal")).round(3))
+                    .alias("Attainment"),
+                    pl.lit("CA").alias("RepType"),
+                    pl.lit(h.area).cast(pl.Int64).alias("Hierarchy"),
+                )
+                .select("TerritoryID", "EE ID", "RepType", "Hierarchy", "Sales", "Goal", "Attainment")
+            )
+            ytd_perf = pl.concat(
+                [
+                    ytd_perf.with_columns(
+                        pl.col("Hierarchy").cast(pl.Int64),
+                        pl.col("Sales").cast(pl.Float64),
+                        pl.col("Goal").cast(pl.Float64),
+                        pl.col("Attainment").cast(pl.Float64),
+                    ),
+                    tom_perf,
+                ],
+                how="vertical",
+            )
+
     # 6. Eligibility: Vacant, HireDate <= Oct 1, LOA <= 13 weeks, Transfer <= Oct 1, Terminations
-    loa_fy = loas.select("EE ID", "FYLOADays").unique(subset=["EE ID"])
+    loa_fy = (
+        loas.filter(~pl.col("EE ID").cast(pl.String).is_in(PCLUB_LOA_EXCLUSIONS))
+        .select("EE ID", "FYLOADays")
+        .unique(subset=["EE ID"])
+    )
     transfer_dates = (
-        transfers.select("EE ID", "Transfer Date").unique(subset=["EE ID"])
+        transfers.filter(~pl.col("EE ID").cast(pl.String).is_in(PCLUB_TRANSFER_EXCLUSIONS))
+        .select("EE ID", "Transfer Date")
+        .unique(subset=["EE ID"])
     )
     termed = (
         state.source("Terminations")
@@ -369,8 +718,58 @@ def calculate_presidents_club(state: PipelineState) -> pl.DataFrame:
         )
     )
 
-    # 7. Rank shared territories (e.g. LU1030410) as one territory, then join back to reps
-    terr_for_rank = elig_df.group_by("TerritoryID", "RepType", "Hierarchy").agg(
+    # 6b. Assign RankingGroup from PresidentsClubRankingGroupMap (preserving RepType)
+    if state.has_source("PresidentsClubRankingGroupMap"):
+        rg_map = (
+            state.source("PresidentsClubRankingGroupMap")
+            .filter(pl.col("DataPeriod") == state.data_period)
+            .select(
+                pl.col("RepType").cast(pl.String),
+                pl.col("Hierarchy").cast(pl.Int64),
+                pl.col("RankingGroup").cast(pl.String).alias("_mapped_group"),
+            )
+            .unique(subset=["RepType", "Hierarchy"])
+        )
+    else:
+        rg_map = pl.DataFrame(
+            schema={"RepType": pl.String, "Hierarchy": pl.Int64, "_mapped_group": pl.String}
+        )
+
+    elig_df = (
+        elig_df.with_columns(pl.col("Hierarchy").cast(pl.Int64))
+        .join(rg_map, on=["RepType", "Hierarchy"], how="left")
+        .with_columns(
+            pl.when(
+                pl.lit(not use_combine_capital)
+                & (pl.col("RepType") == "PDS")
+                & (pl.col("Hierarchy") == h.region)
+            )
+            .then(pl.lit("PDM-RD"))
+            .when(
+                pl.lit(not use_combine_ad)
+                & (pl.col("RepType") == "Injectables")
+                & (pl.col("Hierarchy") == h.area)
+            )
+            .then(pl.lit("ITM-AD"))
+            .when(
+                pl.lit(not use_combine_ad)
+                & (pl.col("RepType") == "PDS")
+                & (pl.col("Hierarchy") == h.area)
+            )
+            .then(pl.lit("PDM-AD"))
+            .otherwise(
+                pl.coalesce(
+                    pl.col("_mapped_group"),
+                    pl.concat_str([pl.col("RepType"), pl.lit("-"), pl.col("Hierarchy").cast(pl.String)]),
+                )
+            )
+            .alias("RankingGroup")
+        )
+        .drop("_mapped_group")
+    )
+
+    # 7. Rank shared territories (e.g. LU1030410) as one territory, partitioned by RankingGroup
+    terr_for_rank = elig_df.group_by("TerritoryID", "RepType", "Hierarchy", "RankingGroup").agg(
         pl.col("Eligibility").max(),
         pl.col("Volume").max(),
         pl.col("Goal").max(),
@@ -381,22 +780,22 @@ def calculate_presidents_club(state: PipelineState) -> pl.DataFrame:
         terr_for_rank.with_columns(
             pl.col("Volume")
             .rank(method="min", descending=True)
-            .over(["RepType", "Hierarchy"])
+            .over(["RankingGroup"])
             .cast(pl.Int64)
             .alias("LandVolumeRank"),
             pl.col("Attainment")
             .rank(method="min", descending=True)
-            .over(["RepType", "Hierarchy"])
+            .over(["RankingGroup"])
             .cast(pl.Int64)
             .alias("LandAttainmentRank"),
             pl.col("Volume")
             .rank(method="min", descending=True)
-            .over(["Eligibility", "RepType", "Hierarchy"])
+            .over(["Eligibility", "RankingGroup"])
             .cast(pl.Int64)
             .alias("VolumeRank"),
             pl.col("Attainment")
             .rank(method="min", descending=True)
-            .over(["Eligibility", "RepType", "Hierarchy"])
+            .over(["Eligibility", "RankingGroup"])
             .cast(pl.Int64)
             .alias("AttainmentRank"),
         )
@@ -417,22 +816,22 @@ def calculate_presidents_club(state: PipelineState) -> pl.DataFrame:
         .with_columns(
             pl.struct(["Score", pl.col("Volume").neg()])
             .rank(method="min")
-            .over(["Eligibility", "RepType", "Hierarchy"])
+            .over(["Eligibility", "RankingGroup"])
             .cast(pl.Int64)
             .alias("VolumeTiebreakRank"),
             (
-                (pl.len().over(["RepType", "Hierarchy", "Eligibility"]) * 0.10)
+                (pl.len().over(["RankingGroup", "Eligibility"]) * 0.10)
                 .ceil()
                 .cast(pl.Int64)
             ).alias("NumberQualify"),
             pl.struct(["LandScore", pl.col("Attainment").neg()])
             .rank(method="min")
-            .over(["RepType", "Hierarchy"])
+            .over(["RankingGroup"])
             .cast(pl.Int64)
             .alias("LandRank"),
             pl.struct(["Score", pl.col("Attainment").neg()])
             .rank(method="min")
-            .over(["Eligibility", "RepType", "Hierarchy"])
+            .over(["Eligibility", "RankingGroup"])
             .cast(pl.Int64)
             .alias("Rank"),
         )
@@ -440,10 +839,23 @@ def calculate_presidents_club(state: PipelineState) -> pl.DataFrame:
 
     is_fy_end = state.roster_date.month == 6 and state.data_period.endswith("1")
 
+    is_masked = (
+        (
+            pl.lit(use_combine_capital and not has_capital_data)
+            & (pl.col("RankingGroup") == "PDM-CAP-RD")
+        )
+        | (
+            pl.lit(use_combine_ad and (not has_capital_data or not has_tom_data))
+            & (pl.col("RankingGroup") == "MERZ-AD")
+        )
+    )
+
     valid_pclub = (
         elig_df.join(
             ranked_terr.select(
                 "TerritoryID",
+                "RepType",
+                "Hierarchy",
                 "LandVolumeRank",
                 "LandAttainmentRank",
                 "VolumeRank",
@@ -455,7 +867,7 @@ def calculate_presidents_club(state: PipelineState) -> pl.DataFrame:
                 "LandRank",
                 "Rank",
             ),
-            on="TerritoryID",
+            on=["TerritoryID", "RepType", "Hierarchy"],
             how="left",
         )
         .with_columns(
@@ -484,6 +896,17 @@ def calculate_presidents_club(state: PipelineState) -> pl.DataFrame:
             pl.lit(state.roster_date).alias("RosterDataDate"),
             pl.lit(state.data_period).alias("DataPeriod"),
         )
+        .with_columns(
+            pl.when(is_masked).then(pl.lit(None, dtype=pl.Int64)).otherwise(pl.col("LandVolumeRank")).alias("LandVolumeRank"),
+            pl.when(is_masked).then(pl.lit(None, dtype=pl.Int64)).otherwise(pl.col("LandAttainmentRank")).alias("LandAttainmentRank"),
+            pl.when(is_masked).then(pl.lit(None, dtype=pl.Int64)).otherwise(pl.col("VolumeRank")).alias("VolumeRank"),
+            pl.when(is_masked).then(pl.lit(None, dtype=pl.Int64)).otherwise(pl.col("AttainmentRank")).alias("AttainmentRank"),
+            pl.when(is_masked).then(pl.lit(None, dtype=pl.Float64)).otherwise(pl.col("LandScore")).alias("LandScore"),
+            pl.when(is_masked).then(pl.lit(None, dtype=pl.Float64)).otherwise(pl.col("Score")).alias("Score"),
+            pl.when(is_masked).then(pl.lit(None, dtype=pl.Int64)).otherwise(pl.col("LandRank")).alias("LandRank"),
+            pl.when(is_masked).then(pl.lit(None, dtype=pl.Int64)).otherwise(pl.col("QualifyRank")).alias("QualifyRank"),
+            pl.when(is_masked).then(pl.lit(0)).otherwise(pl.col("Qualify")).alias("Qualify"),
+        )
         .select(
             "DataDate",
             "RosterDataDate",
@@ -505,6 +928,7 @@ def calculate_presidents_club(state: PipelineState) -> pl.DataFrame:
             "LandRank",
             pl.col("QualifyRank").alias("Rank"),
             "Qualify",
+            "RankingGroup",
         )
     )
 

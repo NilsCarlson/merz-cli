@@ -40,6 +40,18 @@ MADISON_WOJTKOWIAK_ID = "803350"
 PEYTON_LECOMPTE_ID = "803550"
 ABIGAIL_LAMB_ID = "803542"
 LARRY_WOODWARD_ID = "802476"
+NICOLE_KETAILY_ID = "802985"
+
+# President's Club eligibility exclusions (strictly scoped to presidents_club.py)
+PCLUB_LOA_EXCLUSIONS: tuple[str, ...] = (
+    "802950",  # Jennifer Gallagher LOA exception
+)
+PCLUB_TRANSFER_EXCLUSIONS: tuple[str, ...] = (
+    "910048",  # Linda Matthews transfer exception
+    "803036",  # Anna Zealy transfer accounted for in RepAlignment
+    "802869",  # Emily Tomae exception
+    NICOLE_KETAILY_ID,  # Nicole Ketaily Capital RD PCLUB eligibility override
+)
 
 FIRST_WORKDAY_HIRE_OVERRIDES: dict[str, tuple[date, date]] = {
     # EE ID -> (actual hire date, effective start date for draw/catchup credit)

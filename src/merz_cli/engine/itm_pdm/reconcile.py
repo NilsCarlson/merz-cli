@@ -62,13 +62,20 @@ def reconcile_table(
         sql_col = f"{col}_sql"
         if col not in joined.columns or sql_col not in joined.columns:
             continue
+        both_null = pl.col(col).is_null() & pl.col(sql_col).is_null()
+        one_null = pl.col(col).is_null() ^ pl.col(sql_col).is_null()
         diff_df = (
             joined.with_columns(
-                (
-                    pl.col(col).cast(pl.Float64).fill_null(0.0)
-                    - pl.col(sql_col).cast(pl.Float64).fill_null(0.0)
+                pl.when(both_null)
+                .then(pl.lit(0.0))
+                .when(one_null)
+                .then(pl.lit(float("inf")))
+                .otherwise(
+                    (
+                        pl.col(col).cast(pl.Float64)
+                        - pl.col(sql_col).cast(pl.Float64)
+                    ).abs()
                 )
-                .abs()
                 .alias("_abs_diff")
             )
             .filter(pl.col("_abs_diff") > tol)

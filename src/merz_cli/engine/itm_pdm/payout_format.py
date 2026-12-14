@@ -113,6 +113,59 @@ def format_presidents_club(state: PipelineState) -> pl.DataFrame:
         subset=["TerritoryID", "EE ID"]
     )
 
+    # Enrich Capital RDs (RegionID/RegionName/RBM) and Tom Maxwell (Area/AreaName/ABM)
+    # from SalesRoster since ValidReportRoster only contains Injectables/PDS.
+    if state.has_source("SalesRoster"):
+        sr = state.source("SalesRoster")
+        cap_rd_info = (
+            sr.filter(
+                (pl.col("BusinessUnit") == "Capital")
+                & pl.col("RegionID").is_not_null()
+            )
+            .select(
+                pl.col("RegionID").cast(pl.String).str.strip_chars().alias("TerritoryID"),
+                pl.col("RBMID").cast(pl.String).str.strip_chars().alias("EE ID"),
+                pl.col("RegionName").cast(pl.String).alias("TerritoryName"),
+                pl.col("RBM").cast(pl.String).alias("FullName"),
+            )
+            .unique(subset=["TerritoryID", "EE ID"])
+        )
+        tom_ad_info = (
+            sr.filter(
+                (pl.col("BusinessUnit") == "CORPORATE ACCOUNTS")
+                & (pl.col("Area") == "LU3000000")
+            )
+            .select(
+                pl.col("Area").cast(pl.String).str.strip_chars().alias("TerritoryID"),
+                pl.col("ABMID").cast(pl.String).str.strip_chars().alias("EE ID"),
+                pl.col("AreaName").cast(pl.String).alias("TerritoryName"),
+                pl.col("ABM").cast(pl.String).alias("FullName"),
+            )
+            .unique(subset=["TerritoryID", "EE ID"])
+        )
+        roster_info = pl.concat(
+            [roster_info, cap_rd_info, tom_ad_info], how="vertical"
+        ).unique(subset=["TerritoryID", "EE ID"], keep="first")
+
+    select_cols = [
+        pl.col("Sales Team"),
+        pl.col("TerritoryID").alias("Territory ID"),
+        pl.col("TerritoryName").alias("Territory Name"),
+        pl.col("HierarchyLabel").alias("Hierarchy"),
+        pl.col("FullName").alias("Employee"),
+        pl.col("EE ID").alias("Employee ID"),
+        pl.col("EligibilityLabel").alias("Eligibility"),
+        pl.col("Volume").alias("YTD Sales"),
+        pl.col("Goal").alias("YTD Goal"),
+        pl.col("Attainment").alias("YTD Attainment"),
+        pl.col("VolumeRank").alias("Sales Rank"),
+        pl.col("AttainmentRank").alias("Attainment Rank"),
+        pl.col("Score").alias("Score"),
+        pl.col("Rank").alias("Rank"),
+    ]
+    if "RankingGroup" in pclub.columns:
+        select_cols.append(pl.col("RankingGroup").alias("Ranking Group"))
+
     formatted = (
         pclub.filter(pl.col("Eligibility") == 1)
         .join(roster_info, on=["TerritoryID", "EE ID"], how="left")
@@ -127,22 +180,7 @@ def format_presidents_club(state: PipelineState) -> pl.DataFrame:
             .otherwise(pl.lit("No"))
             .alias("EligibilityLabel"),
         )
-        .select(
-            pl.col("Sales Team"),
-            pl.col("TerritoryID").alias("Territory ID"),
-            pl.col("TerritoryName").alias("Territory Name"),
-            pl.col("HierarchyLabel").alias("Hierarchy"),
-            pl.col("FullName").alias("Employee"),
-            pl.col("EE ID").alias("Employee ID"),
-            pl.col("EligibilityLabel").alias("Eligibility"),
-            pl.col("Volume").alias("YTD Sales"),
-            pl.col("Goal").alias("YTD Goal"),
-            pl.col("Attainment").alias("YTD Attainment"),
-            pl.col("VolumeRank").alias("Sales Rank"),
-            pl.col("AttainmentRank").alias("Attainment Rank"),
-            pl.col("Score").alias("Score"),
-            pl.col("Rank").alias("Rank"),
-        )
+        .select(select_cols)
         .sort(["Territory ID", "Employee ID"])
     )
 
