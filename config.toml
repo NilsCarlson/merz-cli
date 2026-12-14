@@ -152,6 +152,14 @@ table_name = "ConsistencyMedal"
 [[source_data]]
 table_name = "PresidentsClubTerritoryAdjustments"
 [[source_data]]
+table_name = "CAPITAL_Sales"
+[[source_data]]
+table_name = "CAPITAL_PClubGoals"
+[[source_data]]
+table_name = "PresidentsClubRankingGroupMap"
+[[source_data]]
+table_name = "PresidentsClubManualPerformance"
+[[source_data]]
 table_name = "HistoricalConsistency"
 query = """
 SELECT c.*

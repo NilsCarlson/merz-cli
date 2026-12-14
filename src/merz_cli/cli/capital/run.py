@@ -3,6 +3,7 @@ import logging
 import os
 import sys
 from datetime import date
+from pathlib import Path
 
 import polars as pl
 
@@ -66,43 +67,65 @@ def user_select_blob(blobs: list) -> dict:
 
 
 def run_run(args: argparse.Namespace):
-    # make sure blob connection string exists
-    assert args.conn_str is not None, (
-        "Azure Blob Storage connection string must be provided"
-    )
     cap_cfg = args.ctx.config.capital
-    blob_container = get_container(args.conn_str, container_name=cap_cfg.blob_container)
 
-    # use the latest blob if arg specified or ask the user to pick a blob
-    if args.use_latest_blob:
-        blob = get_latest_capital_blob(blob_container, file_pattern=cap_cfg.blob_file_pattern)
-        if blob is None:
-            print("\n\tNo matching Capital blobs found in container.\n\tQuitting.")
-            sys.exit(1)
-        print(f"\nUsing Latest BLOB: {blob.last_modified} \"{blob.name}\"\n")
-    else:
-        blobs = get_capital_blobs(blob_container, file_pattern=cap_cfg.blob_file_pattern)
-        blob = user_select_blob(blobs)
-
-    logger.info("Running capital payouts for %s using blob '%s'", args.payout_month, blob.name)
-
-    # download selected blob
-    downloaded_blob = blob_container.download_blob(blob)
-
-    # make sure file password exists
-    assert args.file_password is not None, "A password for the file must be provided"
-    decrypted_bytes = decrypt_excel_bytes(downloaded_blob.readall(), args.file_password)
-
-    # build sheet names for currnet year sales, previous year sales, and roster
+    # build sheet names for current year sales, previous year sales, and roster
     cy = parse_fiscal_year(args.payout_month)
     cy_sheet = f"DataFY{cy}"
     py_sheet = f"DataFY{int(cy) - 1}"
     roster_sheet = "Sales Roster"
 
-    # get excel file in to dataframes
-    file_sheets = pl.read_excel(
-        decrypted_bytes, sheet_name=[cy_sheet, py_sheet, roster_sheet]
-    )
+    if args.local_file:
+        local_path = Path(args.local_file).expanduser()
+        if not local_path.exists():
+            print(f"\n\tLocal file not found: {local_path}\n\tQuitting.")
+            sys.exit(1)
+        logger.info("Running capital payouts for %s using local file '%s'", args.payout_month, local_path)
+        print(f"\nUsing Local File: \"{local_path}\"\n")
+        raw_bytes = local_path.read_bytes()
+        try:
+            file_sheets = pl.read_excel(
+                raw_bytes, sheet_name=[cy_sheet, py_sheet, roster_sheet]
+            )
+        except Exception:
+            assert args.file_password is not None, (
+                "Local file appears encrypted; a password must be provided via --file-password or CAPITAL_EXCEL_FILE_PASSWORD"
+            )
+            decrypted_bytes = decrypt_excel_bytes(raw_bytes, args.file_password)
+            file_sheets = pl.read_excel(
+                decrypted_bytes, sheet_name=[cy_sheet, py_sheet, roster_sheet]
+            )
+    else:
+        # make sure blob connection string exists
+        assert args.conn_str is not None, (
+            "Azure Blob Storage connection string must be provided"
+        )
+        blob_container = get_container(args.conn_str, container_name=cap_cfg.blob_container)
+
+        # use the latest blob if arg specified or ask the user to pick a blob
+        if args.use_latest_blob:
+            blob = get_latest_capital_blob(blob_container, file_pattern=cap_cfg.blob_file_pattern)
+            if blob is None:
+                print("\n\tNo matching Capital blobs found in container.\n\tQuitting.")
+                sys.exit(1)
+            print(f"\nUsing Latest BLOB: {blob.last_modified} \"{blob.name}\"\n")
+        else:
+            blobs = get_capital_blobs(blob_container, file_pattern=cap_cfg.blob_file_pattern)
+            blob = user_select_blob(blobs)
+
+        logger.info("Running capital payouts for %s using blob '%s'", args.payout_month, blob.name)
+
+        # download selected blob
+        downloaded_blob = blob_container.download_blob(blob)
+
+        # make sure file password exists
+        assert args.file_password is not None, "A password for the file must be provided"
+        decrypted_bytes = decrypt_excel_bytes(downloaded_blob.readall(), args.file_password)
+
+        # get excel file in to dataframes
+        file_sheets = pl.read_excel(
+            decrypted_bytes, sheet_name=[cy_sheet, py_sheet, roster_sheet]
+        )
     # css to ctm mapping
     css_to_ctm = pl.read_database_uri(
         "SELECT * FROM CAPITAL_CSS_to_CTM;", args.db_uri.split("?")[0] + "?encrypt=true"
@@ -138,7 +161,7 @@ def run_run(args: argparse.Namespace):
 
     # write results to database if arg is specified
     if args.write_db:
-        save_to_database(results, args)
+        save_to_database(results, args, raw_capital_sales=file_sheets[cy_sheet])
     else:
         print("NOT SAVED TO DATABASE")
         print()
@@ -183,6 +206,14 @@ def build_run_parser(subparsers: argparse._SubParsersAction):
         required=False,
         help="Use the most recently uploaded capital file in blob storage",
         dest="use_latest_blob",
+    )
+    run_parser.add_argument(
+        "--local-file",
+        default=None,
+        required=False,
+        type=str,
+        help="Path to a local Capital Excel workbook (bypasses Azure Blob Storage)",
+        dest="local_file",
     )
     run_parser.add_argument(
         "--write-db",
