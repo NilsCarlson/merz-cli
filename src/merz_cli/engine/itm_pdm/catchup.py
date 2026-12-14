@@ -1,14 +1,338 @@
+"""Catch-Up Clause payout calculation (TM, RD, AD).
+
+Implements `mz-data-process/valid-process/CATCHUP_CALCULATION_SPEC.md`
+(`dbo.ProcessValidCatchUpClause` in `valid_catchup_sp.sql`):
+  1. No Month 6 catch-up (`LandCatchUpPay = 0` and `CatchUpPay = 0` when `max_month >= 6`).
+  2. Monthly base draw schedule uses `MIN(Draw)` from `IntervalPay` (M1-M5 only).
+  3. Territory `LandCatchUpPay` is rep-agnostic, derived purely from `ValidDrawPayout`
+     (all prior months since the territory's last threshold hit).
+  4. TM `CatchUpPay` uses month-by-month eligibility from `ValidEligDrawPayout` +
+     transfer cutoff, subtracting prior `Paid` draws (capped per month at `BaseDraw`)
+     and `Paid` catch-ups, with fallback to `ValidEligDrawPayout` for prior months
+     not yet archived in `Paid`.
+  5. RD and AD `LandCatchUpPay` roll up strictly from Territory `LandCatchUpPay`
+     (agnostic to child eligibility). RD and AD `CatchUpPay` weight each territory's
+     rep-agnostic missed months by the manager's own per-month eligibility (`0` on
+     LOA/pre-hire/pre-transfer, prorated on mid-month hire, `0` total if inactive,
+     vacant, or terminated in `max_draw_month`).
+"""
+
 from datetime import date
 
 import polars as pl
 
-from .overrides import (
-    apply_catchup_potential_overrides,
-    apply_catchup_region_overrides,
-    apply_catchup_start_date_overrides,
-)
-from .rollup import rollup_regions_to_areas, rollup_territories_to_regions
+from .rollup import area_avg_expr, map_regions_to_areas, territory_to_region_id
 from .state import PipelineState
+
+_SENTINEL_DATE = date(1900, 1, 1)
+
+
+def _monthly_base_draw(state: PipelineState) -> pl.DataFrame:
+    """Build M1-M5 monthly base draw schedule (`MIN(Draw)` per month)."""
+    return (
+        state.source("IntervalPay")
+        .filter((pl.col("DataPeriod") == state.data_period) & (pl.col("Month") < 6))
+        .group_by("Month")
+        .agg(pl.col("Draw").cast(pl.Float64).min().alias("BaseDraw"))
+        .with_columns(
+            pl.date(
+                state.semester_start.year,
+                state.semester_start.month + pl.col("Month") - 1,
+                1,
+            ).alias("DrawMonth")
+        )
+        .select("Month", "DrawMonth", "BaseDraw")
+    )
+
+
+def _transfer_cutoff(state: PipelineState) -> pl.DataFrame:
+    """Compute per-rep transfer eligible start month into their current territory."""
+    transfers = state.get("ValidTransfer").filter(
+        (pl.col("DataPeriod") == state.data_period)
+        & (pl.col("Transfer Date") > state.semester_start)
+    )
+    if transfers.height == 0:
+        return pl.DataFrame(
+            schema={
+                "EE ID": pl.String,
+                "TerritoryID": pl.String,
+                "TransferEligibleStartMonth": pl.Date,
+            }
+        )
+
+    return (
+        transfers.with_columns(
+            pl.col("EE ID").cast(pl.String),
+            pl.col("NewTerritoryID").alias("TerritoryID"),
+            pl.when(pl.col("Transfer Date").dt.day() == 1)
+            .then(pl.col("Transfer Date"))
+            .otherwise(pl.col("Transfer Date").dt.month_end() + pl.duration(days=1))
+            .alias("_elig_start"),
+        )
+        .group_by("EE ID", "TerritoryID")
+        .agg(pl.col("_elig_start").max().alias("TransferEligibleStartMonth"))
+    )
+
+
+def _territory_land_missed_months(
+    draw_payout: pl.DataFrame,
+    monthly_base: pl.DataFrame,
+    territory_hierarchy: int,
+    max_draw_month: date,
+    max_month: int,
+) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
+    """Compute rep-agnostic territory prior hit, missed months, and LandCatchUpPay."""
+    terr_draws = draw_payout.filter(pl.col("Hierarchy") == territory_hierarchy)
+
+    curr_terr = terr_draws.filter(pl.col("DrawMonth") == max_draw_month).select(
+        "TerritoryID",
+        "EE ID",
+        pl.col("DrawPay").cast(pl.Float64).alias("CurrentDrawPay"),
+    )
+
+    prev_hits = (
+        terr_draws.filter(
+            (pl.col("DrawMonth") < max_draw_month) & (pl.col("DrawPay") > 0)
+        )
+        .group_by("TerritoryID", "EE ID")
+        .agg(pl.col("DrawMonth").max().alias("LastPriorHitMonth"))
+    )
+
+    prior_hit = curr_terr.join(
+        prev_hits, on=["TerritoryID", "EE ID"], how="left"
+    ).with_columns(pl.col("LastPriorHitMonth").fill_null(_SENTINEL_DATE))
+
+    if max_month < 6:
+        missed_months = (
+            prior_hit.filter(pl.col("CurrentDrawPay") > 0)
+            .join(monthly_base.select("DrawMonth", "BaseDraw"), how="cross")
+            .filter(
+                (pl.col("DrawMonth") < max_draw_month)
+                & (pl.col("DrawMonth") > pl.col("LastPriorHitMonth"))
+            )
+            .select(
+                "TerritoryID",
+                "EE ID",
+                pl.col("DrawMonth").alias("MissedMonth"),
+                "BaseDraw",
+            )
+        )
+    else:
+        missed_months = pl.DataFrame(
+            schema={
+                "TerritoryID": pl.String,
+                "EE ID": pl.String,
+                "MissedMonth": pl.Date,
+                "BaseDraw": pl.Float64,
+            }
+        )
+
+    land_catchup = (
+        prior_hit.select("TerritoryID", "EE ID")
+        .join(
+            missed_months.group_by("TerritoryID", "EE ID").agg(
+                pl.col("BaseDraw").sum().alias("LandCatchUpPay")
+            ),
+            on=["TerritoryID", "EE ID"],
+            how="left",
+        )
+        .with_columns(pl.col("LandCatchUpPay").fill_null(0.0))
+    )
+
+    return prior_hit, missed_months, land_catchup
+
+
+def _territory_manager_catchup(
+    state: PipelineState,
+    elig_draw: pl.DataFrame,
+    monthly_base: pl.DataFrame,
+    transfer_cutoff: pl.DataFrame,
+    land_catchup: pl.DataFrame,
+    territory_hierarchy: int,
+    max_draw_month: date,
+    max_month: int,
+) -> pl.DataFrame:
+    """Compute TM (Hierarchy = 6) LandCatchUpPay and CatchUpPay."""
+    paid_period = (
+        state.source("Paid")
+        .filter(
+            (pl.col("DataPeriod") == state.data_period)
+            & (pl.col("PayDate") < max_draw_month)
+        )
+        .with_columns(
+            pl.col("EE ID").cast(pl.String),
+            pl.col("Amount").cast(pl.Float64),
+        )
+    )
+
+    archived_paid_months = (
+        paid_period.filter(pl.col("PayType").str.contains("Draw"))
+        .select(pl.col("PayDate").alias("DrawMonth"))
+        .unique()
+    )
+
+    tm_elig_prior = elig_draw.filter(
+        (pl.col("Hierarchy") == territory_hierarchy)
+        & (pl.col("DrawMonth") < max_draw_month)
+    ).join(transfer_cutoff, on=["EE ID", "TerritoryID"], how="left")
+
+    # Prior months not yet archived in Paid where TM earned a draw satisfy that month and earlier
+    tm_lag_cutoff = (
+        tm_elig_prior.filter(
+            (pl.col("EligDrawPay") > 0)
+            & (
+                pl.col("DrawMonth")
+                >= pl.col("TransferEligibleStartMonth").fill_null(state.semester_start)
+            )
+        )
+        .join(archived_paid_months, on="DrawMonth", how="anti")
+        .group_by("TerritoryID", "EE ID")
+        .agg(pl.col("DrawMonth").max().alias("LagCutoffMonth"))
+    )
+
+    tm_potential = (
+        tm_elig_prior.filter(pl.col("Eligibility") == 1.0)
+        .join(monthly_base.select("DrawMonth", "BaseDraw"), on="DrawMonth", how="inner")
+        .join(tm_lag_cutoff, on=["TerritoryID", "EE ID"], how="left")
+        .filter(
+            (
+                pl.col("DrawMonth")
+                >= pl.col("TransferEligibleStartMonth").fill_null(state.semester_start)
+            )
+            & (pl.col("DrawMonth") > pl.col("LagCutoffMonth").fill_null(_SENTINEL_DATE))
+        )
+        .group_by("TerritoryID", "EE ID")
+        .agg(pl.col("BaseDraw").sum().alias("PotentialCatchUp"))
+    )
+
+    # Cap Paid draws per PayDate at that month's BaseDraw; Paid catch-ups are uncapped
+    paid_by_month = (
+        paid_period.filter(
+            pl.col("PayType").str.contains("Draw")
+            | pl.col("PayType").str.contains("CatchUp")
+        )
+        .join(
+            monthly_base.select("DrawMonth", "BaseDraw"),
+            left_on="PayDate",
+            right_on="DrawMonth",
+            how="left",
+        )
+        .group_by("EE ID", "PayDate", "BaseDraw")
+        .agg(
+            pl.when(pl.col("PayType").str.contains("Draw"))
+            .then(pl.col("Amount"))
+            .otherwise(0.0)
+            .sum()
+            .alias("_raw_draw"),
+            pl.when(pl.col("PayType").str.contains("CatchUp"))
+            .then(pl.col("Amount"))
+            .otherwise(0.0)
+            .sum()
+            .alias("PaidCatchUp"),
+        )
+        .with_columns(
+            pl.min_horizontal(
+                pl.col("_raw_draw"),
+                pl.coalesce(pl.col("BaseDraw"), pl.col("_raw_draw")),
+            ).alias("PaidDrawCapped")
+        )
+        .select("EE ID", "PayDate", "PaidDrawCapped", "PaidCatchUp")
+    )
+
+    tm_curr = elig_draw.filter(
+        (pl.col("Hierarchy") == territory_hierarchy)
+        & (pl.col("DrawMonth") == max_draw_month)
+    )
+
+    tm_prior_paid = (
+        tm_curr.select("TerritoryID", "EE ID")
+        .join(transfer_cutoff, on=["EE ID", "TerritoryID"], how="left")
+        .join(tm_lag_cutoff, on=["TerritoryID", "EE ID"], how="left")
+        .join(paid_by_month, on="EE ID", how="inner")
+        .filter(
+            (
+                pl.col("PayDate")
+                >= pl.col("TransferEligibleStartMonth").fill_null(state.semester_start)
+            )
+            & (pl.col("PayDate") > pl.col("LagCutoffMonth").fill_null(_SENTINEL_DATE))
+        )
+        .group_by("TerritoryID", "EE ID")
+        .agg((pl.col("PaidDrawCapped") + pl.col("PaidCatchUp")).sum().alias("PriorPaid"))
+    )
+
+    return (
+        tm_curr.select("TerritoryID", "EE ID", "EligDrawPay")
+        .join(land_catchup, on=["TerritoryID", "EE ID"], how="left")
+        .join(tm_potential, on=["TerritoryID", "EE ID"], how="left")
+        .join(tm_prior_paid, on=["TerritoryID", "EE ID"], how="left")
+        .with_columns(
+            pl.col("LandCatchUpPay").fill_null(0.0),
+            pl.when(pl.lit(max_month < 6) & (pl.col("EligDrawPay") > 0))
+            .then(
+                pl.max_horizontal(
+                    pl.lit(0.0),
+                    pl.col("PotentialCatchUp").fill_null(0.0)
+                    - pl.col("PriorPaid").fill_null(0.0),
+                )
+            )
+            .otherwise(0.0)
+            .alias("CatchUpPay"),
+        )
+        .select("TerritoryID", "EE ID", "LandCatchUpPay", "CatchUpPay")
+    )
+
+
+def _manager_status(
+    state: PipelineState,
+    elig_draw: pl.DataFrame,
+    transfer_cutoff: pl.DataFrame,
+    territory_hierarchy: int,
+    max_draw_month: date,
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Compute per-month effective eligibility and current-month active status for RD & AD."""
+    mgr_elig = (
+        elig_draw.filter(pl.col("Hierarchy") < territory_hierarchy)
+        .join(transfer_cutoff, on=["EE ID", "TerritoryID"], how="left")
+        .with_columns(
+            pl.when(pl.col("EE ID").str.contains("VACANT"))
+            .then(0.0)
+            .when(
+                pl.col("DrawMonth")
+                < pl.col("TransferEligibleStartMonth").fill_null(state.semester_start)
+            )
+            .then(0.0)
+            .otherwise(pl.col("Eligibility").cast(pl.Float64).fill_null(0.0))
+            .alias("EffectiveElig")
+        )
+        .select("TerritoryID", "EE ID", "Hierarchy", "DrawMonth", "EffectiveElig")
+    )
+
+    terms = state.source("Terminations").with_columns(pl.col("EmpID").cast(pl.String))
+    if "DataPeriod" in terms.columns:
+        terms = terms.filter(pl.col("DataPeriod") == state.data_period)
+    termed_after_month = (
+        terms.filter(pl.col("Term Date") > max_draw_month)
+        .select(pl.col("EmpID").alias("EE ID"), pl.lit(True).alias("_is_termed"))
+        .unique(subset=["EE ID"])
+    )
+
+    mgr_active = (
+        elig_draw.filter(
+            (pl.col("Hierarchy") < territory_hierarchy)
+            & (pl.col("DrawMonth") == max_draw_month)
+        )
+        .join(termed_after_month, on="EE ID", how="left")
+        .with_columns(
+            (
+                ~pl.col("EE ID").str.contains("VACANT")
+                & (pl.col("Eligibility").cast(pl.Float64).fill_null(0.0) > 0.0)
+                & ~pl.col("_is_termed").fill_null(False)
+            ).alias("IsActiveCurrentMonth")
+        )
+        .select("TerritoryID", "EE ID", "Hierarchy", "IsActiveCurrentMonth")
+    )
+
+    return mgr_elig, mgr_active
 
 
 def calculate_catchup(state: PipelineState) -> pl.DataFrame:
@@ -21,356 +345,208 @@ def calculate_catchup(state: PipelineState) -> pl.DataFrame:
 
     draw_payout = state.get("ValidDrawPayout")
     elig_draw = state.get("ValidEligDrawPayout")
-    full_elig = state.get("ValidFullEligibility")
-    roster = state.get("ValidReportRoster")
-    transfers = state.get("ValidTransfer")
-    loas = state.get("ValidLoa")
 
-    # IntervalPay cumulative draws to date
-    ip_period = state.source("IntervalPay").filter(
-        pl.col("DataPeriod") == state.data_period
-    )
-    month_draws = ip_period.group_by("Month").agg(
-        pl.col("Draw").cast(pl.Float64).min().alias("Draw")
-    )
-    to_date_draws = month_draws.filter(pl.col("Month") < max_month)
-    cumulative_draw = float(to_date_draws["Draw"].sum() or 0.0)
-    max_threshold_draw = float(month_draws["Draw"].max() or 0.0)
+    # 1. Monthly base draw schedule (M1-M5 only)
+    monthly_base = _monthly_base_draw(state)
 
-    # Map month -> draw for PotentialCatchUp computation
-    draw_by_month: dict[int, float] = {
-        int(m): float(d)
-        for m, d in zip(to_date_draws["Month"].to_list(), to_date_draws["Draw"].to_list())
-    }
+    # 2. Per-rep transfer cutoff
+    transfer_cutoff = _transfer_cutoff(state)
 
-    def _potential_catchup_for_start_month(period_start_month: int | None) -> float:
-        sm = 0 if period_start_month is None else int(period_start_month)
-        return float(sum(d for m, d in draw_by_month.items() if sm < m < max_month))
-
-    # Roster joined with full eligibility
-    elig_roster = full_elig.join(
-        roster.select("EE ID", "DataDate", "TerritoryID", "RepType", "Hierarchy"),
-        on=["EE ID", "DataDate"],
-        how="inner",
+    # 3. Rep-agnostic territory missed months & LandCatchUpPay
+    prior_hit, missed_months, land_catchup = _territory_land_missed_months(
+        draw_payout=draw_payout,
+        monthly_base=monthly_base,
+        territory_hierarchy=h.territory,
+        max_draw_month=max_draw_month,
+        max_month=max_month,
     )
 
-    # Vacant territories last paid draw month
-    vacants_last_paid = (
-        draw_payout.filter(
-            (pl.col("DrawMonth") < max_draw_month)
-            & (pl.col("Hierarchy") == h.territory)
-            & pl.col("EE ID").str.contains("VACANT")
-        )
-        .group_by("TerritoryID", "EE ID")
-        .agg(
-            pl.when(pl.col("DrawPay") == 0)
-            .then(pl.lit(date(1900, 1, 1)))
-            .otherwise(pl.col("DrawMonth"))
-            .max()
-            .alias("LastPaidDrawMonth")
-        )
+    # 4. Territory Manager (Hierarchy = 6) Catch-Up
+    territory_result = _territory_manager_catchup(
+        state=state,
+        elig_draw=elig_draw,
+        monthly_base=monthly_base,
+        transfer_cutoff=transfer_cutoff,
+        land_catchup=land_catchup,
+        territory_hierarchy=h.territory,
+        max_draw_month=max_draw_month,
+        max_month=max_month,
     )
 
-    active_transfers = transfers.filter(
-        (pl.col("DataPeriod") == state.data_period)
-        & (pl.col("Transfer Date") > state.semester_start)
-    ).select("EE ID", pl.col("Transfer Date").alias("_TransferDate")).unique(
-        subset=["EE ID"]
+    # 5. Territory -> Region -> Area hierarchy mapping
+    hierarchy_map = map_regions_to_areas(
+        df=prior_hit.select("TerritoryID", "EE ID").with_columns(
+            territory_to_region_id("TerritoryID").alias("RegionID")
+        ),
+        rd_to_ad=state.source("RDtoAD"),
+        data_period=state.data_period,
+        region_col="RegionID",
+        area_col="AreaID",
     )
 
-    active_loas = loas.filter(
-        (pl.col("DataPeriod") == state.data_period)
-        & (pl.col("PeriodLOAEnd") > state.semester_start)
-    ).select("EE ID", pl.col("PeriodLOAEnd").alias("_PeriodLOAEnd")).unique(
-        subset=["EE ID"]
+    # 6. Manager (RD & AD) per-month eligibility & current-month active status
+    mgr_monthly_elig, mgr_current_active = _manager_status(
+        state=state,
+        elig_draw=elig_draw,
+        transfer_cutoff=transfer_cutoff,
+        territory_hierarchy=h.territory,
+        max_draw_month=max_draw_month,
     )
 
-    roster_start = (
-        elig_roster.join(active_transfers, on="EE ID", how="left")
-        .with_columns(
-            pl.coalesce(pl.col("_TransferDate"), pl.col("HireDate")).alias("StartDate")
-        )
+    # 7. Region (Hierarchy = 5) Catch-Up
+    terr_for_rd = (
+        hierarchy_map.join(land_catchup, on=["TerritoryID", "EE ID"], how="left")
+        .with_columns(pl.col("LandCatchUpPay").fill_null(0.0))
+        .join(missed_months, on=["TerritoryID", "EE ID"], how="left")
         .join(
-            vacants_last_paid.select("EE ID", "LastPaidDrawMonth"),
-            on="EE ID",
-            how="left",
-        )
-        .with_columns(
-            pl.coalesce(pl.col("LastPaidDrawMonth"), pl.col("StartDate")).alias(
-                "StartDate"
-            )
-        )
-        .join(active_loas, on="EE ID", how="left")
-        .with_columns(
-            pl.when(pl.col("_PeriodLOAEnd").is_not_null())
-            .then(
-                pl.when(
-                    (pl.col("_PeriodLOAEnd") < max_draw_month)
-                    | (pl.col("_PeriodLOAEnd").dt.month() == max_draw_month.month)
-                )
-                .then(pl.col("_PeriodLOAEnd"))
-                .otherwise(pl.lit(max_draw_month))
-            )
-            .otherwise(pl.col("StartDate"))
-            .alias("StartDate")
-        )
-        .pipe(apply_catchup_start_date_overrides, state.data_period)
-        .with_columns(
-            pl.col("StartDate")
-            .dt.truncate("1mo")
-            .fill_null(date(1900, 1, 1))
-            .alias("StartMonth")
-        )
-        .with_columns(
-            pl.max_horizontal(
-                pl.lit(0),
-                (
-                    (pl.col("StartMonth").dt.year() - state.semester_start.year) * 12
-                    + (pl.col("StartMonth").dt.month() - state.semester_start.month)
-                    + 1
-                ),
-            ).alias("PeriodStartMonth")
-        )
-        .with_columns(
-            pl.col("PeriodStartMonth")
-            .map_elements(_potential_catchup_for_start_month, return_dtype=pl.Float64)
-            .alias("PotentialCatchUp")
-        )
-        .pipe(apply_catchup_potential_overrides, state.data_period)
-    )
-
-    # Prior paid draws & catch-ups from Paid table
-    paid = (
-        state.source("Paid")
-        .filter(
-            (pl.col("DataPeriod") == state.data_period)
-            & (pl.col("PayDate") < max_draw_month)
-        )
-        .with_columns(
-            pl.col("EE ID").cast(str),
-            pl.min_horizontal(
-                pl.col("Amount").cast(pl.Float64), pl.lit(max_threshold_draw)
-            ).alias("_capped_amt"),
-        )
-    )
-
-    paid_draws = (
-        paid.filter(pl.col("PayType").str.contains("Draw"))
-        .group_by("EE ID")
-        .agg(pl.col("_capped_amt").sum().alias("PaidDraw"))
-    )
-
-    paid_catchups = (
-        paid.filter(pl.col("PayType").str.contains("CatchUp"))
-        .group_by("EE ID")
-        .agg(pl.col("_capped_amt").sum().alias("PaidCatchUp"))
-    )
-
-    # Prior calculated draws
-    prev_calc = (
-        elig_draw.filter(pl.col("DrawMonth") < max_draw_month)
-        .join(
-            draw_payout.select("EE ID", "DrawMonth", "DrawPay"),
-            on=["EE ID", "DrawMonth"],
-            how="left",
-        )
-        .group_by("EE ID")
-        .agg(
-            pl.min_horizontal(pl.col("EligDrawPay"), pl.lit(max_threshold_draw))
-            .sum()
-            .alias("PrevDrawPay"),
-            pl.min_horizontal(pl.col("DrawPay"), pl.lit(max_threshold_draw))
-            .sum()
-            .alias("LandPrevDrawPay"),
-        )
-    )
-
-    potential_df = (
-        roster_start.join(prev_calc, on="EE ID", how="left")
-        .join(paid_draws, on="EE ID", how="left")
-        .join(paid_catchups, on="EE ID", how="left")
-        .with_columns(
-            pl.col("PrevDrawPay").fill_null(0.0),
-            pl.col("LandPrevDrawPay").fill_null(0.0),
-            pl.col("PaidDraw").fill_null(0.0),
-            pl.col("PaidCatchUp").fill_null(0.0),
-        )
-    )
-
-    # Territory catch-up payouts on current draw month
-    current_elig_draw = elig_draw.filter(pl.col("DrawMonth") == max_draw_month).join(
-        draw_payout.select("EE ID", "DrawMonth", "DrawPay"),
-        on=["EE ID", "DrawMonth"],
-        how="left",
-    )
-
-    terr_catchups = (
-        current_elig_draw.join(
-            potential_df.select(
-                "EE ID",
-                "Hierarchy",
-                pl.col("Eligibility").alias("_FullElig"),
-                "PotentialCatchUp",
-                "PrevDrawPay",
-                "LandPrevDrawPay",
-                "PaidDraw",
-                "PaidCatchUp",
+            mgr_monthly_elig.select(
+                pl.col("TerritoryID").alias("RegionID"),
+                pl.col("DrawMonth").alias("MissedMonth"),
+                "EffectiveElig",
             ),
-            on="EE ID",
+            on=["RegionID", "MissedMonth"],
             how="left",
-            suffix="_p",
         )
-        .filter(pl.col("Hierarchy_p") == h.territory)
+        .group_by("RegionID", "TerritoryID", "EE ID", "LandCatchUpPay")
+        .agg(
+            (pl.col("BaseDraw") * pl.col("EffectiveElig").fill_null(0.0))
+            .fill_null(0.0)
+            .sum()
+            .alias("RDWeightedCatchUp")
+        )
+    )
+
+    region_result = (
+        terr_for_rd.join(
+            mgr_current_active.select(
+                pl.col("TerritoryID").alias("RegionID"),
+                pl.col("EE ID").alias("_mgr_ee_id"),
+                "IsActiveCurrentMonth",
+            ),
+            on="RegionID",
+            how="left",
+        )
+        .group_by("RegionID", "_mgr_ee_id", "IsActiveCurrentMonth")
+        .agg(
+            (pl.col("LandCatchUpPay").mean() * cfg.region_pay_multiplier).alias(
+                "LandCatchUpPay"
+            ),
+            (pl.col("RDWeightedCatchUp").mean() * cfg.region_pay_multiplier).alias(
+                "_rd_cu"
+            ),
+        )
         .with_columns(
-            pl.lit(cumulative_draw).alias("CumulativeDraw"),
-            pl.when((pl.col("_FullElig") < 1.0) & (pl.col("DrawPay") > 0))
-            .then(
-                pl.max_horizontal(
-                    pl.lit(0.0),
-                    pl.lit(cumulative_draw)
-                    - pl.col("PaidDraw")
-                    - pl.col("PaidCatchUp")
-                    - pl.col("LandPrevDrawPay"),
-                )
+            pl.when(
+                pl.lit(max_month < 6) & pl.col("IsActiveCurrentMonth").fill_null(False)
             )
-            .when(pl.col("EligDrawPay") > 0)
-            .then(
-                pl.max_horizontal(
-                    pl.lit(0.0),
-                    pl.lit(cumulative_draw)
-                    - pl.col("PaidDraw")
-                    - pl.col("PaidCatchUp"),
-                )
-            )
-            .when(pl.col("EE ID").str.contains("VACANT") & (pl.col("DrawPay") > 0))
-            .then(
-                pl.max_horizontal(
-                    pl.lit(0.0),
-                    pl.lit(cumulative_draw)
-                    - pl.col("PaidDraw")
-                    - pl.col("PaidCatchUp"),
-                )
-            )
+            .then(pl.col("_rd_cu"))
             .otherwise(0.0)
-            .alias("LandCatchUpPay"),
-            pl.when(pl.col("EligDrawPay") > 0)
-            .then(
-                pl.max_horizontal(
-                    pl.lit(0.0),
-                    pl.col("PotentialCatchUp")
-                    - pl.col("PaidDraw")
-                    - pl.col("PaidCatchUp"),
-                )
+            .alias("CatchUpPay")
+        )
+        .select(
+            pl.col("RegionID").alias("TerritoryID"),
+            pl.col("_mgr_ee_id").alias("EE ID"),
+            "LandCatchUpPay",
+            "CatchUpPay",
+        )
+    )
+
+    # 8. Area (Hierarchy = 4) Catch-Up (agnostic to both TM and RD eligibility)
+    terr_for_ad = (
+        hierarchy_map.join(land_catchup, on=["TerritoryID", "EE ID"], how="left")
+        .with_columns(pl.col("LandCatchUpPay").fill_null(0.0))
+        .join(missed_months, on=["TerritoryID", "EE ID"], how="left")
+        .join(
+            mgr_monthly_elig.select(
+                pl.col("TerritoryID").alias("AreaID"),
+                pl.col("DrawMonth").alias("MissedMonth"),
+                "EffectiveElig",
+            ),
+            on=["AreaID", "MissedMonth"],
+            how="left",
+        )
+        .group_by("AreaID", "RegionID", "TerritoryID", "EE ID", "LandCatchUpPay")
+        .agg(
+            (pl.col("BaseDraw") * pl.col("EffectiveElig").fill_null(0.0))
+            .fill_null(0.0)
+            .sum()
+            .alias("ADWeightedCatchUp")
+        )
+    )
+
+    region_for_ad = terr_for_ad.group_by("AreaID", "RegionID").agg(
+        (pl.col("LandCatchUpPay").mean() * cfg.region_pay_multiplier).alias(
+            "RegionLandCatchUpPay"
+        ),
+        (pl.col("ADWeightedCatchUp").mean() * cfg.region_pay_multiplier).alias(
+            "RegionADWeightedCatchUp"
+        ),
+    )
+
+    area_result = (
+        region_for_ad.join(
+            mgr_current_active.select(
+                pl.col("TerritoryID").alias("AreaID"),
+                pl.col("EE ID").alias("_mgr_ee_id"),
+                "IsActiveCurrentMonth",
+            ),
+            on="AreaID",
+            how="left",
+        )
+        .group_by("AreaID", "_mgr_ee_id", "IsActiveCurrentMonth")
+        .agg(
+            area_avg_expr(
+                "RegionLandCatchUpPay",
+                fixed_divisors=cfg.area_fixed_divisors,
+                area_col="AreaID",
+                round_digits=None,
+            ).alias("LandCatchUpPay"),
+            area_avg_expr(
+                "RegionADWeightedCatchUp",
+                fixed_divisors=cfg.area_fixed_divisors,
+                area_col="AreaID",
+                round_digits=None,
+            ).alias("_ad_cu"),
+        )
+        .with_columns(
+            pl.when(
+                pl.lit(max_month < 6) & pl.col("IsActiveCurrentMonth").fill_null(False)
             )
+            .then(pl.col("_ad_cu"))
             .otherwise(0.0)
-            .alias("CatchUpPay"),
+            .alias("CatchUpPay")
         )
         .select(
-            "TerritoryID",
-            "DrawMonth",
-            "Attainment",
-            "EligDrawPay",
-            "EligBonusPay",
-            "EligIntervalPay",
-            "CumulativeDraw",
+            pl.col("AreaID").alias("TerritoryID"),
+            pl.col("_mgr_ee_id").alias("EE ID"),
             "LandCatchUpPay",
             "CatchUpPay",
         )
     )
 
-    # Apply 2026S2 region rollup overrides before rolling up to Region
-    terr_for_region = apply_catchup_region_overrides(terr_catchups, state.data_period)
-
-    region_catchups = (
-        rollup_territories_to_regions(
-            terr_for_region,
-            group_by=["DrawMonth"],
-            sum_cols=[],
-            avg_mult_cols=[
-                "EligDrawPay",
-                "EligBonusPay",
-                "LandCatchUpPay",
-                "CatchUpPay",
-            ],
-            region_multiplier=cfg.region_pay_multiplier,
-        )
-        .with_columns(
-            pl.lit(None).cast(pl.Float64).alias("Attainment"),
-            (pl.col("EligDrawPay") + pl.col("EligBonusPay")).alias("EligIntervalPay"),
-            pl.lit(None).cast(pl.Float64).alias("CumulativeDraw"),
-        )
-        .select(
-            "TerritoryID",
-            "DrawMonth",
-            "Attainment",
-            "EligDrawPay",
-            "EligBonusPay",
-            "EligIntervalPay",
-            "CumulativeDraw",
-            "LandCatchUpPay",
-            "CatchUpPay",
-        )
-    )
-
-    area_catchups = (
-        rollup_regions_to_areas(
-            region_catchups,
-            rd_to_ad=state.source("RDtoAD"),
-            data_period=state.data_period,
-            group_by=["DrawMonth"],
-            sum_cols=[],
-            avg_fixed_cols=[
-                "EligDrawPay",
-                "EligBonusPay",
-                "LandCatchUpPay",
-                "CatchUpPay",
-            ],
-            fixed_divisors=cfg.area_fixed_divisors,
-            round_fixed=None,
-        )
-        .with_columns(
-            pl.lit(None).cast(pl.Float64).alias("Attainment"),
-            (pl.col("EligDrawPay") + pl.col("EligBonusPay")).alias("EligIntervalPay"),
-            pl.lit(None).cast(pl.Float64).alias("CumulativeDraw"),
-        )
-        .select(
-            "TerritoryID",
-            "DrawMonth",
-            "Attainment",
-            "EligDrawPay",
-            "EligBonusPay",
-            "EligIntervalPay",
-            "CumulativeDraw",
-            "LandCatchUpPay",
-            "CatchUpPay",
-        )
-    )
-
+    # 9. Combine Territory, Region, and Area into final 14-column output
     combined = pl.concat(
-        [terr_catchups.unique(), region_catchups, area_catchups], how="vertical"
+        [territory_result, region_result, area_result], how="vertical"
     )
 
     catchup_payout = (
-        combined.join(
-            roster_start.select(
-                "TerritoryID", "Hierarchy", "RepType", "EE ID", "Eligibility"
-            ),
-            on="TerritoryID",
+        elig_draw.filter(pl.col("DrawMonth") == max_draw_month)
+        .join(combined, on=["TerritoryID", "EE ID"], how="left")
+        .join(
+            mgr_current_active.select("TerritoryID", "EE ID", "IsActiveCurrentMonth"),
+            on=["TerritoryID", "EE ID"],
             how="left",
         )
         .with_columns(
-            pl.when(pl.col("Hierarchy") == h.territory)
-            .then(pl.col("Eligibility"))
-            .when(pl.col("Eligibility") < 1.0)
+            pl.when(
+                (pl.col("Hierarchy") < h.territory)
+                & ~pl.col("IsActiveCurrentMonth").fill_null(False)
+            )
             .then(0.0)
-            .otherwise(1.0)
-            .alias("Eligibility")
-        )
-        .with_columns(
-            pl.when(pl.col("Hierarchy") < h.territory)
-            .then(pl.col("CatchUpPay") * pl.col("Eligibility"))
-            .otherwise(pl.col("CatchUpPay"))
-            .alias("CatchUpPay"),
+            .otherwise(pl.col("Eligibility").cast(pl.Float64))
+            .alias("Eligibility"),
+            pl.col("LandCatchUpPay").fill_null(0.0),
+            pl.col("CatchUpPay").fill_null(0.0),
             pl.lit(state.data_period).alias("DataPeriod"),
             pl.lit(state.sales_date).alias("DataDate"),
             pl.lit(state.roster_date).alias("RosterDataDate"),

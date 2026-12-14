@@ -32,7 +32,6 @@ CHRIS_VANDYK_ID = "803406"
 # Active 2026S2 employee exception constants (used in Phase 2 & 3)
 # ---------------------------------------------------------------------------
 JOY_MCARTHUR_ID = "801169"
-JOY_MCARTHUR_TERRITORY = "LU1020207"
 BRANDON_BIXLER_ID = "803412"
 JENNIFER_BAILLY_ID = "801784"
 ALEX_SHAYLER_ID = "802131"
@@ -41,7 +40,6 @@ MADISON_WOJTKOWIAK_ID = "803350"
 PEYTON_LECOMPTE_ID = "803550"
 ABIGAIL_LAMB_ID = "803542"
 LARRY_WOODWARD_ID = "802476"
-CINTHYA_FLORES_TERRITORY = "LU2010308"
 
 FIRST_WORKDAY_HIRE_OVERRIDES: dict[str, tuple[date, date]] = {
     # EE ID -> (actual hire date, effective start date for draw/catchup credit)
@@ -131,65 +129,6 @@ def is_first_workday_hire_draw_eligible() -> pl.Expr:
             & (pl.col("DrawMonth") >= month_start)
         )
     return cond
-
-
-def apply_catchup_start_date_overrides(
-    df: pl.DataFrame,
-    data_period: str,
-) -> pl.DataFrame:
-    """Apply first-workday effective start date overrides for 2026S2 catch-up."""
-    if data_period != "2026S2":
-        return df
-    expr = pl.col("StartDate")
-    for ee_id, (_actual_hire, effective_start) in FIRST_WORKDAY_HIRE_OVERRIDES.items():
-        expr = (
-            pl.when(pl.col("EE ID") == ee_id)
-            .then(pl.lit(effective_start))
-            .otherwise(expr)
-        )
-    return df.with_columns(expr.alias("StartDate"))
-
-
-def apply_catchup_potential_overrides(
-    df: pl.DataFrame,
-    data_period: str,
-) -> pl.DataFrame:
-    """Apply Joy McArthur -3000 catch-up adjustment for 2026S2."""
-    if data_period != "2026S2":
-        return df
-    return df.with_columns(
-        (
-            pl.col("PotentialCatchUp")
-            + pl.when(pl.col("EE ID") == JOY_MCARTHUR_ID)
-            .then(-3000.0)
-            .otherwise(0.0)
-        ).alias("PotentialCatchUp")
-    )
-
-
-def apply_catchup_region_overrides(
-    df: pl.DataFrame,
-    data_period: str,
-) -> pl.DataFrame:
-    """Apply 2026S2 territory overrides prior to Region catch-up rollup."""
-    if data_period != "2026S2":
-        return df
-    return df.with_columns(
-        pl.when(
-            (pl.col("TerritoryID") == JOY_MCARTHUR_TERRITORY)
-            & (pl.col("DrawMonth") == date(2026, 8, 1))
-        )
-        .then(pl.max_horizontal(pl.lit(0.0), pl.col("LandCatchUpPay") - 3000.0))
-        .otherwise(pl.col("LandCatchUpPay"))
-        .alias("LandCatchUpPay"),
-        pl.when(
-            (pl.col("TerritoryID") == CINTHYA_FLORES_TERRITORY)
-            & (pl.col("DrawMonth") == date(2026, 9, 1))
-        )
-        .then(pl.col("LandCatchUpPay"))
-        .otherwise(pl.col("CatchUpPay"))
-        .alias("CatchUpPay"),
-    )
 
 
 def apply_pclub_alignment_overrides(
