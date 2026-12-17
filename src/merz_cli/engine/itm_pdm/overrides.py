@@ -27,6 +27,8 @@ LAGUNA_BEACH_COLLAPSE_DATE = date(2026, 8, 31)
 OCT_SALES_ADJ_CUTOFF_DATE = date(2026, 12, 2)
 TARYN_BLAIR_ID = "803477"
 CHRIS_VANDYK_ID = "803406"
+ROLA_HAMEID_ID = "803600"
+COLUMBIA_TERRITORY_ID = "LU1020110"
 
 # ---------------------------------------------------------------------------
 # Active 2026S2 employee exception constants (used in Phase 2 & 3)
@@ -82,6 +84,36 @@ def apply_roster_overrides(
     # Remove Laguna Beach territory starting August 31, 2026
     if roster_date >= LAGUNA_BEACH_COLLAPSE_DATE:
         roster = roster.filter(pl.col("TerritoryID") != LAGUNA_BEACH_TERRITORY)
+
+    # Move Rola Hameid (803600) from Winston Salem to Columbia (LU1020110) if Columbia is vacant
+    rola_rows = roster.filter(pl.col("TBMID").cast(pl.String) == ROLA_HAMEID_ID)
+    if rola_rows.height > 0:
+        rola_terr = str(rola_rows["TerritoryID"][0])
+        rola_hire = rola_rows["TBMDateHired"][0]
+        columbia_rows = roster.filter(pl.col("TerritoryID") == COLUMBIA_TERRITORY_ID)
+        columbia_emp = columbia_rows["TBMID"][0] if columbia_rows.height > 0 else None
+        columbia_vacant = columbia_emp is None or "VACANT" in str(columbia_emp).upper()
+        if rola_terr != COLUMBIA_TERRITORY_ID and columbia_vacant:
+            roster = roster.with_columns(
+                pl.when(pl.col("TerritoryID") == COLUMBIA_TERRITORY_ID)
+                .then(pl.lit("Rola Hameid"))
+                .when(pl.col("TerritoryID") == rola_terr)
+                .then(pl.lit(None))
+                .otherwise(pl.col("TBM"))
+                .alias("TBM"),
+                pl.when(pl.col("TerritoryID") == COLUMBIA_TERRITORY_ID)
+                .then(pl.lit(ROLA_HAMEID_ID))
+                .when(pl.col("TerritoryID") == rola_terr)
+                .then(pl.lit(None))
+                .otherwise(pl.col("TBMID"))
+                .alias("TBMID"),
+                pl.when(pl.col("TerritoryID") == COLUMBIA_TERRITORY_ID)
+                .then(pl.lit(rola_hire))
+                .when(pl.col("TerritoryID") == rola_terr)
+                .then(pl.lit(None))
+                .otherwise(pl.col("TBMDateHired"))
+                .alias("TBMDateHired"),
+            )
 
     return roster
 
@@ -141,6 +173,20 @@ def is_first_workday_hire_draw_eligible() -> pl.Expr:
             & (pl.col("DrawMonth") >= month_start)
         )
     return cond
+
+
+def is_excluded_catchup_month(data_period: str) -> pl.Expr:
+    """Prior draw months excluded from TM catch-up due to upstream LOA overrides.
+
+    Joy McArthur (801169) was on LOA through 2026-08-03 (paid $0 for July),
+    but valid_loa_sp.sql overrides her LOA End to 2026-06-30 for 2026S2,
+    leaving Eligibility = 1.0 in ValidEligDrawPayout for 2026-07-01.
+    """
+    if data_period == "2026S2":
+        return (pl.col("EE ID") == JOY_MCARTHUR_ID) & (
+            pl.col("DrawMonth") == date(2026, 7, 1)
+        )
+    return pl.lit(False)
 
 
 def apply_pclub_alignment_overrides(

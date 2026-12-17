@@ -135,12 +135,7 @@ def _calculate_loas(state: PipelineState) -> pl.DataFrame:
             (1.0 - (pl.col("LOADays").cast(pl.Float64) / float(semester_days)))
             .round(4)
             .alias("LOAEligibility"),
-            pl.when(pl.col("LOA Stipend Eligible") == "Y")
-            .then(
-                (pl.col("LOADays").cast(pl.Float64) / 30.0) * cfg.loa_monthly_stipend
-            )
-            .otherwise(0.0)
-            .alias("Stipend"),
+            pl.lit(0.0).alias("Stipend"),
             pl.lit(state.data_period).alias("DataPeriod"),
         )
         .select(

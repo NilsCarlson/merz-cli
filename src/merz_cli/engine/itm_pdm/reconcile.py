@@ -114,7 +114,7 @@ DEFAULT_RECONCILE_SPECS: dict[str, dict] = {
             "BonusPay": 0.01,
             "IntervalPay": 0.01,
         },
-        "where": "DataPeriod = '{dp}' AND DataDate = '{sd}' AND RosterDataDate = '{rd}'",
+        "where": "DataPeriod = '{dp}' AND DataDate = '{sd}' AND RosterDataDate = '{rd}' AND AdjustmentsDataDate = '{ad}'",
     },
     "ValidCurvePayout": {
         "keys": ["TerritoryID", "EE ID"],
@@ -141,7 +141,7 @@ DEFAULT_RECONCILE_SPECS: dict[str, dict] = {
             "EligBonusPay": 0.01,
             "EligIntervalPay": 0.01,
         },
-        "where": "DataPeriod = '{dp}' AND DataDate = '{sd}' AND RosterDataDate = '{rd}'",
+        "where": "DataPeriod = '{dp}' AND DataDate = '{sd}' AND RosterDataDate = '{rd}' AND AdjustmentsDataDate = '{ad}'",
     },
     "ValidEligCurvePayout": {
         "keys": ["EE ID"],
@@ -159,7 +159,7 @@ DEFAULT_RECONCILE_SPECS: dict[str, dict] = {
             "LandCatchUpPay": 0.01,
             "CatchUpPay": 0.01,
         },
-        "where": "DataPeriod = '{dp}' AND DataDate = '{sd}' AND RosterDataDate = '{rd}'",
+        "where": "DataPeriod = '{dp}' AND DataDate = '{sd}' AND RosterDataDate = '{rd}' AND AdjustmentsDataDate = '{ad}'",
     },
     "ValidConsistency": {
         "keys": ["TerritoryID", "EE ID"],
@@ -170,6 +170,21 @@ DEFAULT_RECONCILE_SPECS: dict[str, dict] = {
         "where": "DataPeriod = '{dp}' AND DataDate = '{sd}' AND RosterDataDate = '{rd}'",
     },
     "ValidPresidentsClub": {
+        "keys": ["TerritoryID", "EE ID"],
+        "cols": {
+            "Eligibility": 0.0,
+            "Volume": 0.01,
+            "Goal": 0.01,
+            "Attainment": 0.001,
+            "VolumeRank": 0.0,
+            "AttainmentRank": 0.0,
+            "Score": 0.05,
+            "Rank": 0.0,
+            "Qualify": 0.0,
+        },
+        "where": "DataPeriod = '{dp}' AND DataDate = '{sd}' AND RosterDataDate = '{rd}'",
+    },
+    "ValidRookieOfTheYear": {
         "keys": ["TerritoryID", "EE ID"],
         "cols": {
             "Eligibility": 0.0,

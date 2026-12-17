@@ -21,6 +21,7 @@ from datetime import date
 
 import polars as pl
 
+from .overrides import is_excluded_catchup_month
 from .rollup import area_avg_expr, map_regions_to_areas, territory_to_region_id
 from .state import PipelineState
 
@@ -176,6 +177,8 @@ def _territory_manager_catchup(
         & (pl.col("DrawMonth") < max_draw_month)
     ).join(transfer_cutoff, on=["EE ID", "TerritoryID"], how="left")
 
+    excluded_month = is_excluded_catchup_month(state.data_period)
+
     # Prior months not yet archived in Paid where TM earned a draw satisfy that month and earlier
     tm_lag_cutoff = (
         tm_elig_prior.filter(
@@ -184,6 +187,7 @@ def _territory_manager_catchup(
                 pl.col("DrawMonth")
                 >= pl.col("TransferEligibleStartMonth").fill_null(state.semester_start)
             )
+            & ~excluded_month
         )
         .join(archived_paid_months, on="DrawMonth", how="anti")
         .group_by("TerritoryID", "EE ID")
@@ -191,7 +195,7 @@ def _territory_manager_catchup(
     )
 
     tm_potential = (
-        tm_elig_prior.filter(pl.col("Eligibility") == 1.0)
+        tm_elig_prior.filter((pl.col("Eligibility") == 1.0) & ~excluded_month)
         .join(monthly_base.select("DrawMonth", "BaseDraw"), on="DrawMonth", how="inner")
         .join(tm_lag_cutoff, on=["TerritoryID", "EE ID"], how="left")
         .filter(

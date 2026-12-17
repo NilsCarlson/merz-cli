@@ -98,7 +98,8 @@ def calculate_curve_payout(state: PipelineState) -> pl.DataFrame:
     )
 
     curve_perf = (
-        semester_sales.join(goals, on=["TerritoryID", "RepType"], how="inner")
+        goals.join(semester_sales, on=["TerritoryID", "RepType"], how="left")
+        .with_columns(pl.col("Sales").fill_null(0.0))
         .rename({"GoalAdj": "Goal"})
         .with_columns(
             pl.when(pl.col("Goal") == 0)

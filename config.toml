@@ -95,6 +95,8 @@ loa_min_threshold = 0.9
 loa_terr_bonus = 3750.0
 loa_monthly_stipend = 3000.0
 loa_region_kicker_days = 30
+cap_loa_bonus_at_target = false
+allow_sub90_loa_inclusion = false
 new_hire_m34_min_attainment = 0.8
 nation_target_pay = 60000.0
 pclub_attainment_weight = 0.8
@@ -159,6 +161,18 @@ table_name = "CAPITAL_PClubGoals"
 table_name = "PresidentsClubRankingGroupMap"
 [[source_data]]
 table_name = "PresidentsClubManualPerformance"
+[[source_data]]
+table_name = "CAPITAL_CTMUniformGoals"
+[[source_data]]
+table_name = "RosterAuditChange"
+[[source_data]]
+table_name = "RookieOfTheYearOverrides"
+[[source_data]]
+table_name = "HistoricalLoa"
+query = """
+SELECT *
+FROM ValidLoa
+"""
 [[source_data]]
 table_name = "HistoricalConsistency"
 query = """

@@ -15,6 +15,7 @@ from .goals import adjusted_goals
 from .inline_promotion import calculate_inline_promotion
 from .payout_format import format_payouts
 from .presidents_club import calculate_presidents_club
+from .rookie_of_the_year import calculate_rookie_of_the_year
 from .roster import processed_roster
 from .sales import adjusted_sales
 from .state import PipelineState
@@ -47,9 +48,10 @@ def execute_pipeline(
     calculate_eligibility_curve_payout(state)
     calculate_catchup(state)
 
-    # Phase 3: Consistency, President's Club & Inline Promotion
+    # Phase 3: Consistency, President's Club, Rookie of the Year & Inline Promotion
     calculate_consistency(state)
     calculate_presidents_club(state)
+    calculate_rookie_of_the_year(state)
     calculate_inline_promotion(state)
 
     # Phase 4: Final Formatted Outputs

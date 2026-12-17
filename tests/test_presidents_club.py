@@ -194,7 +194,17 @@ def _build_synthetic_state(
     state.register("ValidGoalsAdjustedMonthBrand", goals)
 
     state.register("ValidNewHire", pl.DataFrame(schema={"EE ID": pl.String, "HireDate": pl.Date}))
-    state.register("ValidLoa", pl.DataFrame(schema={"EE ID": pl.String, "FYLOADays": pl.Int64}))
+    state.register(
+        "ValidLoa",
+        pl.DataFrame(
+            schema={
+                "EE ID": pl.String,
+                "LOA Start": pl.Date,
+                "FYLOADays": pl.Int64,
+                "DataPeriod": pl.String,
+            }
+        ),
+    )
 
     # Include Nicole Ketaily's 2026-10-03 transfer to prove PCLUB_TRANSFER_EXCLUSIONS keeps her eligible!
     state.register(
@@ -408,9 +418,95 @@ def test_lagged_and_partial_lag_masking(oct_cap_sales: pl.DataFrame) -> None:
     print("PASS: test_lagged_and_partial_lag_masking")
 
 
+def test_multi_loa_and_91_day_boundary() -> None:
+    """Cumulative FY LOA >= 91 days disqualifies; 90 days stays eligible; negative clamped; S2->S1 carries over."""
+    # Case 1: 2026S2 multiple spells summing to 91 vs 90 + negative future-FY row
+    nh_df = pl.DataFrame(
+        {
+            "EE ID": ["100001", "100002", "100003"],
+            "HireDate": [date(2020, 1, 1)] * 3,
+        }
+    )
+    state_s2 = _build_synthetic_state(date(2026, 10, 31))
+    state_s2.register("ValidNewHire", nh_df)
+    state_s2.register(
+        "ValidLoa",
+        pl.DataFrame(
+            {
+                "EE ID": [
+                    "100001", "100001",  # 45 + 46 = 91 -> disqualified
+                    "100002", "100002",  # 45 + 45 = 90 -> eligible
+                    "100003", "100003",  # -30 clamped to 0 + 91 = 91 -> disqualified
+                ],
+                "LOA Start": [
+                    date(2026, 7, 1), date(2026, 9, 1),
+                    date(2026, 7, 1), date(2026, 9, 1),
+                    date(2026, 6, 1), date(2026, 7, 15),
+                ],
+                "FYLOADays": [45, 46, 45, 45, -30, 91],
+                "DataPeriod": ["2026S2"] * 6,
+            }
+        ),
+    )
+    df_s2 = calculate_presidents_club(state_s2)
+    elig_map = dict(zip(df_s2["EE ID"].to_list(), df_s2["Eligibility"].to_list()))
+    assert elig_map["100001"] == 0, f"Expected 91-day multi-LOA ineligible, got {elig_map['100001']}"
+    assert elig_map["100002"] == 1, f"Expected 90-day multi-LOA eligible, got {elig_map['100002']}"
+    assert elig_map["100003"] == 0, f"Expected clamped -30 + 91 = 91 ineligible, got {elig_map['100003']}"
+
+    # Case 2: 2027S1 carries prior-semester 2026S2 LOA via HistoricalLoa and deduplicates by (EE ID, LOA Start)
+    state_s1 = _build_synthetic_state(date(2027, 3, 31))
+    state_s1.register("ValidNewHire", nh_df)
+    state_s1.register(
+        "ValidGoalsAdjustedMonthBrand",
+        state_s1.get("ValidGoalsAdjustedMonthBrand").with_columns(
+            pl.lit("2027S1").alias("DataPeriod"),
+            pl.lit(date(2027, 3, 1)).alias("Month"),
+        ),
+    )
+    state_s1.register(
+        "ValidSalesAdjustedHybridsSeparate",
+        state_s1.get("ValidSalesAdjustedHybridsSeparate").with_columns(
+            pl.lit(date(2027, 3, 15)).alias("Credit_Date")
+        ),
+    )
+    state_s1.register(
+        "RDtoAD",
+        state_s1.source("RDtoAD").with_columns(pl.lit("2027S1").alias("DataPeriod")),
+    )
+    state_s1.register(
+        "ValidLoa",
+        pl.DataFrame(
+            {
+                "EE ID": ["100001", "100002"],
+                "LOA Start": [date(2027, 1, 10), date(2026, 12, 1)],  # 100002 same spell as S2
+                "FYLOADays": [41, 60],
+                "DataPeriod": ["2027S1", "2027S1"],
+            }
+        ),
+    )
+    state_s1.register(
+        "HistoricalLoa",
+        pl.DataFrame(
+            {
+                "EE ID": ["100001", "100002"],
+                "LOA Start": [date(2026, 8, 1), date(2026, 12, 1)],
+                "FYLOADays": [50, 50],  # 100001: 50+41=91 -> 0; 100002 deduped to 60 -> 1
+                "DataPeriod": ["2026S2", "2026S2"],
+            }
+        ),
+    )
+    df_s1 = calculate_presidents_club(state_s1)
+    elig_s1 = dict(zip(df_s1["EE ID"].to_list(), df_s1["Eligibility"].to_list()))
+    assert elig_s1["100001"] == 0, f"Expected S2(50)+S1(41)=91 ineligible, got {elig_s1['100001']}"
+    assert elig_s1["100002"] == 1, f"Expected deduped cross-semester spell (60) eligible, got {elig_s1['100002']}"
+    print("PASS: test_multi_loa_and_91_day_boundary")
+
+
 if __name__ == "__main__":
     oct_cap = test_prepare_capital_sales_from_real_october_workbook()
     test_pre_november_baseline()
     test_full_combined_october_and_format(oct_cap)
     test_lagged_and_partial_lag_masking(oct_cap)
+    test_multi_loa_and_91_day_boundary()
     print("\nALL PHASE 3 PRESIDENTS CLUB UNIT TESTS PASSED.")

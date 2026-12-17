@@ -39,6 +39,8 @@ class ItmPdmConfig(BaseModel):
     loa_terr_bonus: float = 3750.0
     loa_monthly_stipend: float = 3000.0
     loa_region_kicker_days: int = 30
+    cap_loa_bonus_at_target: bool = False
+    allow_sub90_loa_inclusion: bool = False
     new_hire_m34_min_attainment: float = 0.8
     nation_target_pay: float = 60000.0
     pclub_attainment_weight: float = 0.8

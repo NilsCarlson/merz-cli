@@ -487,6 +487,22 @@ def test_6_shared_territory_fixed_divisor_and_terminated_manager() -> None:
     assert rd_row["Eligibility"].item() == 0.0
 
 
+def test_7_joy_mcarthur_july_2026_loa_exclusion() -> None:
+    """Joy McArthur (801169) is excluded from July 2026 catch-up in 2026S2 despite Eligibility = 1."""
+    _, out = _run_scenario(
+        roster_date=date(2026, 8, 31),
+        draw_rows=[
+            ("LU1020207", "801169", date(2026, 7, 1), 0, 6),
+            ("LU1020207", "801169", date(2026, 8, 1), 3000, 6),
+        ],
+        elig_rows=[
+            ("LU1020207", 6, "801169", date(2026, 7, 1), 1.0, 0),
+            ("LU1020207", 6, "801169", date(2026, 8, 1), 1.0, 3000),
+        ],
+    )
+    assert out[(6, "LU1020207", "801169")] == (3000.0, 0.0)
+
+
 def main() -> None:
     tests = [
         test_1a_tm_loa_gap_territory_hits_sep,
@@ -496,6 +512,7 @@ def main() -> None:
         test_4_rd_prorated_and_loa_under_active_ad,
         test_5_month_6_all_zero,
         test_6_shared_territory_fixed_divisor_and_terminated_manager,
+        test_7_joy_mcarthur_july_2026_loa_exclusion,
     ]
     for fn in tests:
         fn()

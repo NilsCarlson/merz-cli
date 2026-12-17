@@ -651,11 +651,44 @@ def calculate_presidents_club(
                 how="vertical",
             )
 
-    # 6. Eligibility: Vacant, HireDate <= Oct 1, LOA <= 13 weeks, Transfer <= Oct 1, Terminations
+    # 6. Eligibility: Vacant, HireDate <= Oct 1, Cumulative FY LOA < 91 days, Transfer <= Oct 1, Terminations
+    # Carry prior-semester S2 LOAs into S1 runs via HistoricalLoa, deduplicate cross-semester
+    # spells by ([EE ID], [LOA Start]) preferring current DataPeriod, clamp negative FYLOADays to 0,
+    # and sum TotalFYLOADays per employee.
+    loa_cols = [
+        pl.col("EE ID").cast(pl.String),
+        pl.col("LOA Start").cast(pl.Date),
+        pl.col("FYLOADays").cast(pl.Float64),
+        pl.col("DataPeriod").cast(pl.String),
+    ]
+    loa_frames = [loas.select(loa_cols)]
+    if state.data_period.endswith("1") and state.has_source("HistoricalLoa"):
+        prev_period = f"{int(state.data_period[:4]) - 1}S2"
+        hist_loas = state.source("HistoricalLoa").filter(
+            pl.col("DataPeriod").cast(pl.String) == prev_period
+        )
+        if hist_loas.height > 0:
+            loa_frames.append(hist_loas.select(loa_cols))
+
     loa_fy = (
-        loas.filter(~pl.col("EE ID").cast(pl.String).is_in(PCLUB_LOA_EXCLUSIONS))
-        .select("EE ID", "FYLOADays")
-        .unique(subset=["EE ID"])
+        pl.concat(loa_frames, how="vertical")
+        .filter(~pl.col("EE ID").is_in(PCLUB_LOA_EXCLUSIONS))
+        .with_columns(
+            pl.when(pl.col("DataPeriod") == state.data_period)
+            .then(0)
+            .otherwise(1)
+            .alias("_prio")
+        )
+        .sort("_prio")
+        .unique(subset=["EE ID", "LOA Start"], keep="first")
+        .with_columns(
+            pl.when(pl.col("FYLOADays") > 0)
+            .then(pl.col("FYLOADays"))
+            .otherwise(0.0)
+            .alias("_clamped_days")
+        )
+        .group_by("EE ID")
+        .agg(pl.col("_clamped_days").sum().alias("TotalFYLOADays"))
     )
     transfer_dates = (
         transfers.filter(~pl.col("EE ID").cast(pl.String).is_in(PCLUB_TRANSFER_EXCLUSIONS))
@@ -689,7 +722,7 @@ def calculate_presidents_club(
             .alias("Eligibility"),
         )
         .with_columns(
-            pl.when((pl.col("FYLOADays").cast(pl.Float64) / 7.0) > 13.0)
+            pl.when(pl.col("TotalFYLOADays").fill_null(0.0) >= 91.0)
             .then(0)
             .otherwise(pl.col("Eligibility"))
             .alias("Eligibility")
